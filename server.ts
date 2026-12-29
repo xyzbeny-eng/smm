@@ -98,7 +98,7 @@ function isValidHttpOrUploadUrl(raw: unknown): raw is string {
   if (!val || val.length > 600) return false;
   if (val.startsWith('/uploads/')) {
     if (val.includes('..') || val.includes('\\')) return false;
-    return /^\/uploads\/(avatars|chat)\/[a-zA-Z0-9._-]+\.(png|jpe?g|webp|gif)$/i.test(val);
+    return /^\/uploads\/(avatars|chat)\/[a-zA-Z0-9._-]+\.(png|jpe?g|webp|gif)(?:\?[a-zA-Z0-9_=&.-]+)?$/i.test(val);
   }
   try {
     const parsed = new URL(val);
@@ -310,6 +310,9 @@ function requireAdmin(req: Request, res: Response, next: NextFunction) {
   if (!user || user.role !== 'admin') {
     return res.status(403).json({ error: 'Forbidden. Admin access required.' });
   }
+  if (user.isBlocked) {
+    return res.status(403).json({ error: 'you are block by owner because of behavior' });
+  }
   (req as any).user = user;
   next();
 }
@@ -318,6 +321,9 @@ function requireSuperAdmin(req: Request, res: Response, next: NextFunction) {
   const user = getAuthenticatedUser(req);
   if (!user || !['anon', 'owner'].includes(user.username.toLowerCase())) {
     return res.status(403).json({ error: 'Forbidden. Super Admin access (@anon / @owner) required.' });
+  }
+  if (user.isBlocked) {
+    return res.status(403).json({ error: 'you are block by owner because of behavior' });
   }
   (req as any).user = user;
   next();
@@ -346,6 +352,9 @@ const handleRegisterRequest = (req: Request, res: Response) => {
   const isAdminName = ['admin', 'anon', 'owner'].includes(cleanUsername.toLowerCase());
   const role = isAdminName ? 'admin' : 'user';
   const user = chibiStore.createUser(cleanUsername, role);
+  if (isValidAvatarValue(req.body?.avatarChibi)) {
+    chibiStore.updateUserAvatar(user, req.body.avatarChibi.trim());
+  }
 
   const token = `session_${user.id}_${Date.now()}`;
   SESSIONS.set(token, user.id);
@@ -433,8 +442,8 @@ app.post('/api/auth/avatar', requireAuth, (req: Request, res: Response) => {
       error: 'Invalid avatar. Choose a preset chibi, upload a PNG/JPG/WEBP/GIF image, or paste a valid http(s) image URL.',
     });
   }
-  user.avatarChibi = avatarChibi.trim();
-  chibiStore.updateUser(user);
+  const cleanAvatar = avatarChibi.trim();
+  chibiStore.updateUserAvatar(user, cleanAvatar);
   broadcastWs({
     type: 'user:avatar_updated',
     userId: user.id,
@@ -478,6 +487,7 @@ app.post('/api/uploads/image', requireAuth, async (req: Request, res: Response) 
 });
 
 app.get('/api/users/public/:identifier', (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
   const profile = chibiStore.getPublicUserProfile(req.params.identifier || '');
   if (!profile) {
     return res.status(404).json({ error: 'User not found' });
@@ -1031,6 +1041,22 @@ app.post('/api/admin/deposits/direct-credit', requireAdmin, (req: Request, res: 
 app.post('/api/admin/deposits/:id/approve', requireAdmin, (req: Request, res: Response) => {
   const admin = (req as any).user as User;
   const depositId = req.params.id;
+  const existingDep = chibiStore.getDeposits().find((d) => d.id === depositId);
+  if (!existingDep) {
+    return res.status(404).json({ error: 'Deposit not found.' });
+  }
+  const targetUser = chibiStore.getUserById(existingDep.userId);
+  const isTargetAdmin = Boolean(
+    targetUser &&
+      (targetUser.role === 'admin' || ['admin', 'anon', 'owner'].includes(targetUser.username.toLowerCase()))
+  );
+  const isRequestingSuperAdmin = ['anon', 'owner'].includes(admin.username.toLowerCase());
+  if (isTargetAdmin && !isRequestingSuperAdmin) {
+    return res.status(403).json({
+      error: 'Forbidden. Standard Admins cannot approve deposits for other Admin accounts.',
+    });
+  }
+
   const rawAmount = req.body?.amount;
   let verifiedAmount: number | undefined;
   if (rawAmount !== undefined && rawAmount !== null && rawAmount !== '') {
@@ -1055,6 +1081,21 @@ app.post('/api/admin/deposits/:id/approve', requireAdmin, (req: Request, res: Re
 app.post('/api/admin/deposits/:id/reject', requireAdmin, (req: Request, res: Response) => {
   const admin = (req as any).user as User;
   const depositId = req.params.id;
+  const existingDep = chibiStore.getDeposits().find((d) => d.id === depositId);
+  if (!existingDep) {
+    return res.status(404).json({ error: 'Deposit not found.' });
+  }
+  const targetUser = chibiStore.getUserById(existingDep.userId);
+  const isTargetAdmin = Boolean(
+    targetUser &&
+      (targetUser.role === 'admin' || ['admin', 'anon', 'owner'].includes(targetUser.username.toLowerCase()))
+  );
+  const isRequestingSuperAdmin = ['anon', 'owner'].includes(admin.username.toLowerCase());
+  if (isTargetAdmin && !isRequestingSuperAdmin) {
+    return res.status(403).json({
+      error: 'Forbidden. Standard Admins cannot reject deposits for other Admin accounts.',
+    });
+  }
   try {
     const deposit = chibiStore.rejectDeposit(depositId, admin.username);
     return res.json({
@@ -1254,13 +1295,16 @@ app.post('/api/admin/users/block', requireAdmin, (req: Request, res: Response) =
   return res.json({ success: true, user: target });
 });
 
-// Provider API Management
+// Provider API Management (Super Admin for mutations, Admin for reads/testing)
 app.get('/api/admin/providers', requireAdmin, (req: Request, res: Response) => {
-  const providers = chibiStore.getProviders();
+  const isSuper = ['anon', 'owner'].includes(((req as any).user as User).username.toLowerCase());
+  const providers = chibiStore.getProviders().map((p) =>
+    isSuper ? p : { ...p, apiKey: p.apiKey ? `${p.apiKey.slice(0, 4)}••••` : '' }
+  );
   return res.json({ providers });
 });
 
-app.post('/api/admin/providers', requireAdmin, (req: Request, res: Response) => {
+app.post('/api/admin/providers', requireSuperAdmin, (req: Request, res: Response) => {
   const admin = (req as any).user as User;
   const { name, apiUrl, apiKey, marginPercent } = req.body;
 
@@ -1270,11 +1314,11 @@ app.post('/api/admin/providers', requireAdmin, (req: Request, res: Response) => 
 
   const prov = chibiStore.addProvider(
     {
-      name,
-      apiUrl,
-      apiKey,
+      name: String(name).trim(),
+      apiUrl: String(apiUrl).trim(),
+      apiKey: String(apiKey).trim(),
       status: 'active',
-      marginPercent: Number(marginPercent) || 20,
+      marginPercent: Math.max(0, Number(marginPercent) || 20),
     },
     admin.username
   );
@@ -1282,15 +1326,8 @@ app.post('/api/admin/providers', requireAdmin, (req: Request, res: Response) => 
   return res.json({ success: true, provider: prov });
 });
 
-app.delete('/api/admin/providers/:id', requireAdmin, (req: Request, res: Response) => {
-  const admin = (req as any).user as User;
-  const deleted = chibiStore.deleteProvider(req.params.id, admin.username);
-  if (!deleted) return res.status(404).json({ error: 'Provider not found' });
-  return res.json({ success: true, message: 'Provider removed.' });
-});
-
 // Save & Auto-Sync Real Services and Live Balance in one click
-app.post('/api/admin/providers/save-and-sync', requireAdmin, async (req: Request, res: Response) => {
+app.post('/api/admin/providers/save-and-sync', requireSuperAdmin, async (req: Request, res: Response) => {
   const admin = (req as any).user as User;
   const { providerId, name, apiUrl, apiKey, marginPercent, replaceExistingServices } = req.body;
 
@@ -1302,10 +1339,10 @@ app.post('/api/admin/providers/save-and-sync', requireAdmin, async (req: Request
     const result = await chibiStore.saveAndSyncProvider(
       {
         providerId,
-        name: name || 'SMM Provider',
-        apiUrl,
-        apiKey,
-        marginPercent: marginPercent !== undefined ? Number(marginPercent) : 20,
+        name: String(name || 'SMM Provider').trim(),
+        apiUrl: String(apiUrl).trim(),
+        apiKey: String(apiKey).trim(),
+        marginPercent: marginPercent !== undefined ? Math.max(0, Number(marginPercent) || 0) : 20,
         replaceExistingServices: replaceExistingServices !== false,
       },
       admin.username
@@ -1313,7 +1350,7 @@ app.post('/api/admin/providers/save-and-sync', requireAdmin, async (req: Request
 
     return res.json({
       success: true,
-      message: `🎉 Successfully connected to ${apiUrl}! Synced ${result.syncedCount} real services and live balance: ${result.currency} ${result.balance}`,
+      message: `Successfully connected to ${apiUrl}! Synced ${result.syncedCount} real services and live balance: ${result.currency} ${result.balance}`,
       provider: result.provider,
       balance: result.balance,
       currency: result.currency,
@@ -1329,24 +1366,27 @@ app.post('/api/admin/providers/save-and-sync', requireAdmin, async (req: Request
 
 // Saved API URLs endpoints
 app.get('/api/admin/saved-urls', requireAdmin, (req: Request, res: Response) => {
-  const urls = chibiStore.getSavedApiUrls();
+  const isSuper = ['anon', 'owner'].includes(((req as any).user as User).username.toLowerCase());
+  const urls = chibiStore.getSavedApiUrls().map((u) =>
+    isSuper ? u : { ...u, apiKey: undefined, key: undefined }
+  );
   return res.json({ urls });
 });
 
-app.post('/api/admin/saved-urls', requireAdmin, (req: Request, res: Response) => {
+app.post('/api/admin/saved-urls', requireSuperAdmin, (req: Request, res: Response) => {
   const { url, name, key } = req.body;
   if (!url) return res.status(400).json({ error: 'URL is required' });
-  const saved = chibiStore.addSavedApiUrl(url, name, key);
+  const saved = chibiStore.addSavedApiUrl(String(url).trim(), name ? String(name).trim() : undefined, key ? String(key).trim() : undefined);
   return res.json({ success: true, saved });
 });
 
-app.delete('/api/admin/saved-urls/:id', requireAdmin, (req: Request, res: Response) => {
+app.delete('/api/admin/saved-urls/:id', requireSuperAdmin, (req: Request, res: Response) => {
   const deleted = chibiStore.deleteSavedApiUrl(req.params.id);
   if (!deleted) return res.status(404).json({ error: 'Saved URL not found' });
   return res.json({ success: true, message: 'Saved URL deleted' });
 });
 
-app.post('/api/admin/providers/sync', requireAdmin, async (req: Request, res: Response) => {
+app.post('/api/admin/providers/sync', requireSuperAdmin, async (req: Request, res: Response) => {
   const admin = (req as any).user as User;
   const { providerId } = req.body;
 
@@ -1406,24 +1446,32 @@ app.get('/api/admin/services', requireAdmin, (req: Request, res: Response) => {
   return sendCompressedJson(req, res, { services });
 });
 
-app.post('/api/admin/services', requireAdmin, (req: Request, res: Response) => {
+app.post('/api/admin/services', requireSuperAdmin, (req: Request, res: Response) => {
   const admin = (req as any).user as User;
   const { name, category, platform, ratePer1000, min, max, description } = req.body;
 
-  if (!name || !category || !platform || !ratePer1000) {
-    return res.status(400).json({ error: 'Missing required service fields' });
+  const numericRate = Number(ratePer1000);
+  if (!name || !category || !platform || isNaN(numericRate) || numericRate <= 0) {
+    return res.status(400).json({ error: 'Valid name, category, platform, and ratePer1000 (> 0) are required.' });
   }
 
-  const newId = Math.floor(1000 + Math.random() * 9000);
+  const parsedMin = Math.max(1, Math.floor(Number(min) || 10));
+  const parsedMax = Math.max(parsedMin, Math.floor(Number(max) || 100000));
+  const existingIds = new Set(chibiStore.getServices(false).map((s) => s.id));
+  let newId = Math.floor(1000 + Math.random() * 9000);
+  while (existingIds.has(newId)) {
+    newId = Math.floor(1000 + Math.random() * 89000);
+  }
+
   const service = chibiStore.upsertService({
     id: newId,
-    name: String(name),
-    category: String(category),
-    platform: platform as any,
-    ratePer1000: Number(ratePer1000),
-    min: Number(min) || 10,
-    max: Number(max) || 100000,
-    description: String(description || ''),
+    name: String(name).trim(),
+    category: String(category).trim(),
+    platform: String(platform).trim() as any,
+    ratePer1000: Math.round(numericRate * 100) / 100,
+    min: parsedMin,
+    max: parsedMax,
+    description: String(description || '').trim(),
     averageTime: '5 Minutes',
     isActive: true,
     refillAvailable: true,
@@ -1439,32 +1487,63 @@ app.post('/api/admin/services', requireAdmin, (req: Request, res: Response) => {
   return res.json({ success: true, service });
 });
 
-app.put('/api/admin/services/:id', requireAdmin, (req: Request, res: Response) => {
+app.put('/api/admin/services/:id', requireSuperAdmin, (req: Request, res: Response) => {
   const admin = (req as any).user as User;
   const serviceId = parseInt(req.params.id, 10);
   const existing = chibiStore.getServiceById(serviceId);
   if (!existing) return res.status(404).json({ error: 'Service not found' });
 
+  const body = req.body || {};
+  const nextRate = body.ratePer1000 !== undefined ? Number(body.ratePer1000) : existing.ratePer1000;
+  if (isNaN(nextRate) || nextRate <= 0) {
+    return res.status(400).json({ error: 'ratePer1000 must be a valid positive number.' });
+  }
+  const nextMin = body.min !== undefined ? Math.max(1, Math.floor(Number(body.min) || existing.min)) : existing.min;
+  const nextMax = body.max !== undefined ? Math.max(nextMin, Math.floor(Number(body.max) || existing.max)) : Math.max(nextMin, existing.max);
+
   const updated = chibiStore.upsertService({
     ...existing,
-    ...req.body,
+    name: body.name !== undefined ? String(body.name).trim() || existing.name : existing.name,
+    category: body.category !== undefined ? String(body.category).trim() || existing.category : existing.category,
+    platform: body.platform !== undefined ? (String(body.platform).trim() as any) || existing.platform : existing.platform,
+    ratePer1000: Math.round(nextRate * 100) / 100,
+    min: nextMin,
+    max: nextMax,
+    description: body.description !== undefined ? String(body.description) : existing.description,
+    averageTime: body.averageTime !== undefined ? String(body.averageTime).trim() || existing.averageTime : existing.averageTime,
+    isActive: body.isActive !== undefined ? Boolean(body.isActive) : existing.isActive,
+    refillAvailable: body.refillAvailable !== undefined ? Boolean(body.refillAvailable) : existing.refillAvailable,
+    cancelAvailable: body.cancelAvailable !== undefined ? Boolean(body.cancelAvailable) : existing.cancelAvailable,
     id: serviceId,
   });
 
   chibiStore.logAdminActivity(
     admin.username,
     'Update Service',
-    `Updated service ID #${serviceId}: ${updated.name}`
+    `Updated service ID #${serviceId}: ${updated.name} (₱${updated.ratePer1000}/k, ${updated.isActive ? 'Active' : 'Paused'})`
   );
 
   return res.json({ success: true, service: updated });
 });
 
 // Admin Order Status Update
+const ALLOWED_ORDER_STATUSES: OrderStatus[] = [
+  'Pending',
+  'Processing',
+  'In Progress',
+  'Completed',
+  'Partial',
+  'Canceled',
+];
+
 const handleAdminOrderStatus = (req: Request, res: Response) => {
   const admin = (req as any).user as User;
   const orderId = req.params.id;
   const { status } = req.body;
+
+  if (!ALLOWED_ORDER_STATUSES.includes(status as OrderStatus)) {
+    return res.status(400).json({ error: 'Invalid order status value.' });
+  }
 
   const order = chibiStore.updateOrderStatus(orderId, status as OrderStatus, admin.username);
   if (!order) return res.status(404).json({ error: 'Order not found' });
@@ -1485,8 +1564,8 @@ const handleAdminBroadcast = (req: Request, res: Response) => {
   }
 
   const notif = chibiStore.broadcastNotification(
-    title,
-    message,
+    String(title).trim(),
+    String(message).trim(),
     category || 'system',
     admin.username,
     badgeText
@@ -1504,13 +1583,13 @@ app.get('/api/site-config', (req: Request, res: Response) => {
   return res.json({ config });
 });
 
-app.post('/api/admin/site-config', requireAdmin, (req: Request, res: Response) => {
+app.post('/api/admin/site-config', requireSuperAdmin, (req: Request, res: Response) => {
   const admin = (req as any).user as User;
-  const newConfig = chibiStore.updateSiteConfig(req.body, admin.username);
+  const newConfig = chibiStore.updateSiteConfig(req.body || {}, admin.username);
   return res.json({ success: true, config: newConfig });
 });
 
-app.delete('/api/admin/services/:id', requireAdmin, (req: Request, res: Response) => {
+app.delete('/api/admin/services/:id', requireSuperAdmin, (req: Request, res: Response) => {
   const admin = (req as any).user as User;
   const serviceId = parseInt(req.params.id, 10);
   const ok = chibiStore.deleteService(serviceId, admin.username);
@@ -1523,7 +1602,7 @@ app.delete('/api/admin/providers/:id', requireSuperAdmin, (req: Request, res: Re
   const providerId = req.params.id;
   const ok = chibiStore.deleteProvider(providerId, admin.username);
   if (!ok) return res.status(404).json({ error: 'Provider not found' });
-  return res.json({ success: true });
+  return res.json({ success: true, message: 'Provider removed.' });
 });
 
 app.post('/api/admin/users/role', requireSuperAdmin, (req: Request, res: Response) => {
@@ -1633,11 +1712,11 @@ app.post('/api/admin/sync-balance', requireAdmin, async (req: Request, res: Resp
   }
 });
 
-app.post('/api/admin/services/bulk-price', requireAdmin, (req: Request, res: Response) => {
+app.post('/api/admin/services/bulk-price', requireSuperAdmin, (req: Request, res: Response) => {
   const admin = (req as any).user as User;
   const { multiplier } = req.body;
   const mult = Number(multiplier);
-  if (isNaN(mult) || mult <= 0) return res.status(400).json({ error: 'Invalid price multiplier' });
+  if (isNaN(mult) || mult <= 0 || mult > 50) return res.status(400).json({ error: 'Invalid price multiplier (must be > 0 and <= 50)' });
   const updatedCount = chibiStore.bulkUpdateServicePrices(mult, admin.username);
   return res.json({ success: true, count: updatedCount });
 });
@@ -1941,6 +2020,15 @@ async function startServer() {
       broadcastWs({ type: 'chat:deleted', id: event.id });
     }
   });
+  chibiStore.setUserAvatarRealtimeListener((event) => {
+    broadcastWs({
+      type: 'user:avatar_updated',
+      userId: event.userId,
+      username: event.username,
+      avatarChibi: event.avatarChibi,
+    });
+    broadcastPresence();
+  });
 
   // Initialize server-side database from Firebase Firestore!
   try {
@@ -1957,6 +2045,8 @@ async function startServer() {
       maxAge: '30d',
       setHeaders: (res) => {
         res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        res.setHeader('Access-Control-Allow-Origin', '*');
       },
     })
   );
@@ -1987,6 +2077,8 @@ async function startServer() {
 
     res.setHeader('Content-Type', loaded.mime);
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.setHeader('Content-Length', loaded.buffer.length);
     return res.send(loaded.buffer);

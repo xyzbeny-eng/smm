@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Shield, Calendar, ShoppingBag, Pencil, ExternalLink } from 'lucide-react';
 import { PublicUserProfile } from '../types';
 import { ChibiAvatar, isImageAvatar } from './ChibiAvatars';
@@ -22,15 +23,18 @@ export const AvatarPreviewModal: React.FC<AvatarPreviewModalProps> = ({
   const [profile, setProfile] = useState<PublicUserProfile | null>(null);
   const [loading, setLoading] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
+  const [resolvedSrc, setResolvedSrc] = useState<string>('');
+  const [triedFirestore, setTriedFirestore] = useState(false);
 
   useEffect(() => {
     setImgFailed(false);
+    setTriedFirestore(false);
     setProfile(null);
     if (!isOpen || !target?.username) return;
 
     let cancelled = false;
     setLoading(true);
-    fetch(`/api/users/public/${encodeURIComponent(target.username)}`)
+    fetch(`/api/users/public/${encodeURIComponent(target.username)}`, { cache: 'no-store' })
       .then((res) => parseApiResponse<{ profile?: PublicUserProfile }>(res))
       .then(({ ok, data }) => {
         if (!cancelled && ok && data?.profile) {
@@ -49,10 +53,22 @@ export const AvatarPreviewModal: React.FC<AvatarPreviewModalProps> = ({
     };
   }, [isOpen, target?.username]);
 
+  const displayUsername = profile?.username || target?.username || '';
+  const profileAvatar = profile?.avatarChibi;
+  const targetAvatar = target?.avatarChibi;
+  const displayAvatar =
+    profileAvatar && (profileAvatar !== 'neko' || !targetAvatar || targetAvatar === 'neko')
+      ? profileAvatar
+      : targetAvatar || profileAvatar || 'neko';
+
+  useEffect(() => {
+    setImgFailed(false);
+    setTriedFirestore(false);
+    setResolvedSrc(displayAvatar);
+  }, [displayAvatar]);
+
   if (!isOpen || !target) return null;
 
-  const displayUsername = profile?.username || target.username;
-  const displayAvatar = profile?.avatarChibi || target.avatarChibi || 'neko';
   const displayRole = profile?.role || target.role || 'user';
   const isOnline = profile?.isOnline ?? target.isOnline ?? false;
   const isOwn =
@@ -60,18 +76,38 @@ export const AvatarPreviewModal: React.FC<AvatarPreviewModalProps> = ({
   const isSuper = ['anon', 'owner'].includes(displayUsername.toLowerCase());
   const customImage = isImageAvatar(displayAvatar) && !imgFailed;
 
+  const handlePreviewImgError = () => {
+    const cleanPath = (displayAvatar || '').split('?')[0].trim();
+    if (cleanPath.startsWith('/uploads/') && !triedFirestore) {
+      setTriedFirestore(true);
+      import('../utils/firestoreMedia')
+        .then(({ loadMediaBlobUrlFromFirestore }) => loadMediaBlobUrlFromFirestore(cleanPath))
+        .then((blobUrl) => {
+          if (blobUrl) {
+            setImgFailed(false);
+            setResolvedSrc(blobUrl);
+          } else {
+            setImgFailed(true);
+          }
+        })
+        .catch(() => setImgFailed(true));
+      return;
+    }
+    setImgFailed(true);
+  };
+
   const joinedLabel = profile?.createdAt
     ? new Date(profile.createdAt).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })
     : null;
 
-  return (
+  const modalContent = (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-[#05030b]/85 backdrop-blur-md"
+      className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-[#05030b]/85 backdrop-blur-md"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-3xl bg-[#0e081a] border border-purple-500/40 shadow-2xl overflow-hidden"
+        className="w-full max-w-sm rounded-3xl glass-popover border border-purple-500/40 shadow-2xl overflow-hidden"
       >
         <div className="relative h-24 bg-gradient-to-r from-purple-700/60 via-fuchsia-600/50 to-cyan-600/40">
           <button
@@ -89,9 +125,11 @@ export const AvatarPreviewModal: React.FC<AvatarPreviewModalProps> = ({
             {customImage ? (
               <div className="w-36 h-36 rounded-full p-1 bg-gradient-to-tr from-purple-500 via-fuchsia-500 to-cyan-400 shadow-2xl shadow-purple-950/80">
                 <img
-                  src={displayAvatar}
+                  src={resolvedSrc || displayAvatar}
                   alt={displayUsername}
-                  onError={() => setImgFailed(true)}
+                  referrerPolicy="no-referrer"
+                  decoding="async"
+                  onError={handlePreviewImgError}
                   className="w-full h-full rounded-full object-cover bg-slate-950"
                 />
               </div>
@@ -153,7 +191,7 @@ export const AvatarPreviewModal: React.FC<AvatarPreviewModalProps> = ({
           <div className="w-full flex gap-2 pt-2">
             {customImage && (
               <a
-                href={displayAvatar}
+                href={resolvedSrc || displayAvatar}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-purple-500/30 text-xs font-bold text-slate-200 flex items-center justify-center gap-1.5 transition"
@@ -180,4 +218,6 @@ export const AvatarPreviewModal: React.FC<AvatarPreviewModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

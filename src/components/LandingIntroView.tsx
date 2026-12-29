@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Crown,
@@ -17,6 +18,7 @@ import {
   CheckCircle2,
   Eye,
   X,
+  Menu,
 } from 'lucide-react';
 import { SMMService, ServiceInsights, SiteConfig, Platform } from '../types';
 import { PlatformIcon } from './PlatformLogos';
@@ -79,6 +81,7 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
 }) => {
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(null);
   const [posterFailed, setPosterFailed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const brandName = siteConfig?.siteName || 'BOOSTCORE';
   const announcement =
@@ -169,6 +172,11 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const glassBar = isLight ? 'glass-bar-light border-pink-200/80' : 'glass-bar border-white/15';
+  const glassSurface = isLight ? 'glass-surface-light border-pink-300/60' : 'glass-surface border-white/15';
+  const glassCard = isLight ? 'glass-card-light border-pink-200/80' : 'glass-card border-white/15';
+  const glassTile = isLight ? 'glass-tile-light border-pink-200/75' : 'glass-tile border-white/12';
+
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -176,33 +184,54 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
       exit={{ opacity: 0, y: -12 }}
       transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
       className={`min-h-screen relative overflow-x-hidden ${
-        isLight ? 'bg-[#fcf8ff] text-slate-900' : 'bg-[#05030b] text-slate-100'
+        isLight ? 'bg-[#fcf6ff] text-slate-900' : 'bg-[#05030b] text-slate-100'
       }`}
     >
-      {/* Ambient Cyber-Anime Backdrop */}
+      {/* Ambient Cyber-Anime Backdrop Behind Frosted Glass */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden z-0">
         <div
-          className="absolute -top-36 -left-24 w-[540px] h-[540px] rounded-full"
-          style={{ background: 'radial-gradient(circle, rgba(147,51,234,0.28) 0%, rgba(126,34,206,0.09) 45%, transparent 72%)' }}
+          className="absolute -top-36 -left-24 w-[580px] h-[580px] rounded-full"
+          style={{
+            background: isLight
+              ? 'radial-gradient(circle, rgba(244,114,182,0.34) 0%, rgba(192,132,252,0.16) 45%, transparent 74%)'
+              : 'radial-gradient(circle, rgba(147,51,234,0.44) 0%, rgba(126,34,206,0.15) 45%, transparent 74%)',
+          }}
         />
         <div
-          className="absolute top-1/3 -right-28 w-[480px] h-[480px] rounded-full"
-          style={{ background: 'radial-gradient(circle, rgba(6,182,212,0.2) 0%, rgba(34,211,238,0.07) 45%, transparent 72%)' }}
+          className="absolute top-1/4 -right-28 w-[520px] h-[520px] rounded-full"
+          style={{
+            background: isLight
+              ? 'radial-gradient(circle, rgba(168,85,247,0.26) 0%, rgba(251,113,133,0.12) 45%, transparent 74%)'
+              : 'radial-gradient(circle, rgba(6,182,212,0.32) 0%, rgba(34,211,238,0.11) 45%, transparent 74%)',
+          }}
         />
         <div
-          className="absolute -bottom-32 left-1/4 w-[500px] h-[500px] rounded-full"
-          style={{ background: 'radial-gradient(circle, rgba(192,38,211,0.2) 0%, rgba(168,85,247,0.06) 45%, transparent 72%)' }}
+          className="absolute top-[55%] left-[32%] w-[420px] h-[420px] rounded-full"
+          style={{
+            background: isLight
+              ? 'radial-gradient(circle, rgba(249,168,212,0.25) 0%, transparent 70%)'
+              : 'radial-gradient(circle, rgba(99,102,241,0.26) 0%, rgba(168,85,247,0.08) 46%, transparent 72%)',
+          }}
         />
+        <div
+          className="absolute -bottom-32 left-1/4 w-[520px] h-[520px] rounded-full"
+          style={{
+            background: isLight
+              ? 'radial-gradient(circle, rgba(244,63,94,0.2) 0%, transparent 72%)'
+              : 'radial-gradient(circle, rgba(217,70,239,0.3) 0%, rgba(168,85,247,0.1) 45%, transparent 72%)',
+          }}
+        />
+        {!isLight && <div className="absolute inset-0 glass-mesh-grid" />}
         <NeonButterfly className="hidden md:block absolute top-32 right-[8%] w-9 h-9 text-purple-400/70" />
         <NeonButterfly className="hidden md:block absolute bottom-28 left-[7%] w-7 h-7 text-cyan-400/60" delay="1.8s" />
       </div>
 
       {/* Sticky Glass Intro Navbar */}
-      <header className="sticky top-0 z-40 border-b border-purple-500/25 bg-[#070411]/92 backdrop-blur-md">
+      <header className={`sticky top-0 z-40 border-b transition-colors ${glassBar}`}>
         {!noticeDismissed && (
           <div
             onClick={dismissNotice}
-            className="bg-gradient-to-r from-[#240b4c] via-[#4c1d95] to-[#1e1b4b] text-[11px] text-purple-100 py-1.5 px-4 border-b border-purple-400/20 cursor-pointer"
+            className="bg-gradient-to-r from-[#240b4c]/90 via-[#4c1d95]/85 to-[#1e1b4b]/90 text-[11px] text-purple-100 py-1.5 px-4 border-b border-white/10 cursor-pointer"
           >
             <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
               <p className="truncate font-medium">
@@ -211,7 +240,7 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
                 <span>{announcement}</span>
               </p>
               <div className="flex items-center gap-2.5 shrink-0">
-                <span className="hidden sm:inline font-mono text-purple-200/90 whitespace-nowrap">
+                <span className="hidden sm:inline font-mono text-purple-200/90 whitespace-nowrap tabular-nums">
                   {activeServices.length.toLocaleString()} Active Services
                 </span>
                 <button
@@ -221,7 +250,7 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
                     dismissNotice();
                   }}
                   aria-label="Dismiss notice"
-                  className="p-0.5 rounded-md hover:bg-purple-400/20 text-purple-200 hover:text-white transition cursor-pointer"
+                  className="p-0.5 rounded-md hover:bg-white/15 text-purple-200 hover:text-white transition cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -230,19 +259,29 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
           </div>
         )}
 
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
           <button
             type="button"
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className="flex items-center gap-2.5 cursor-pointer group shrink-0"
+            className="flex items-center gap-2 cursor-pointer group min-w-0 flex-1 md:flex-initial text-left"
           >
-            <Crown className="w-5 h-5 text-purple-400 -rotate-12 group-hover:text-cyan-300 transition" />
-            <span className="font-display font-bold text-lg sm:text-xl tracking-wide bg-gradient-to-r from-white via-purple-200 to-cyan-300 bg-clip-text text-transparent">
+            <Crown className="w-4 h-4 sm:w-5 sm:h-5 text-purple-400 -rotate-12 group-hover:text-cyan-300 transition shrink-0" />
+            <span
+              className={`font-display font-bold text-base sm:text-xl tracking-wide truncate bg-gradient-to-r ${
+                isLight
+                  ? 'from-purple-700 via-fuchsia-600 to-indigo-700'
+                  : 'from-white via-purple-200 to-cyan-300'
+              } bg-clip-text text-transparent`}
+            >
               {brandName}
             </span>
           </button>
 
-          <nav className="hidden md:flex items-center gap-6 text-xs font-bold text-slate-300">
+          <nav
+            className={`hidden md:flex items-center gap-6 text-xs font-bold ${
+              isLight ? 'text-slate-700' : 'text-slate-300'
+            }`}
+          >
             <button type="button" onClick={() => scrollToSection('intro-features')} className="hover:text-cyan-300 transition cursor-pointer">
               Features
             </button>
@@ -257,16 +296,20 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
             </button>
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
                 soundManager.playPop();
                 onOpenAuth('login');
               }}
-              className="px-3.5 py-2 rounded-xl border border-purple-500/35 hover:border-cyan-400/60 bg-[#110821] text-xs font-bold text-purple-100 transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className={`px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border text-[11px] sm:text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                isLight
+                  ? `${glassTile} text-slate-800 hover:border-purple-400`
+                  : `${glassTile} hover:border-cyan-400/60 text-purple-100`
+              }`}
             >
-              <LogIn className="w-3.5 h-3.5 text-cyan-300" />
+              <LogIn className="w-3.5 h-3.5 text-cyan-400" />
               <span>Sign In</span>
             </button>
             <button
@@ -275,14 +318,136 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
                 soundManager.playPop();
                 onOpenAuth('register');
               }}
-              className="px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 via-fuchsia-600 to-indigo-600 hover:brightness-110 text-white text-xs font-black neon-cta-glow transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className="px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-gradient-to-r from-purple-600 via-fuchsia-600 to-indigo-600 hover:brightness-110 text-white text-[11px] sm:text-xs font-black neon-cta-glow transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <UserPlus className="w-3.5 h-3.5 text-cyan-200" />
               <span>Sign Up</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundManager.playPop();
+                setMobileNavOpen((prev) => !prev);
+              }}
+              aria-label="Toggle Menu"
+              className={`md:hidden p-2 rounded-xl border cursor-pointer shrink-0 transition ${
+                isLight
+                  ? `${glassTile} text-slate-800 hover:border-purple-400`
+                  : `${glassTile} border-purple-400/45 text-white hover:border-cyan-400/75`
+              }`}
+            >
+              {mobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+            </button>
           </div>
         </div>
       </header>
+
+      {mobileNavOpen && typeof document !== 'undefined' &&
+        createPortal(
+          <div className="md:hidden fixed inset-0 z-[120]">
+            <div
+              className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+              onClick={() => setMobileNavOpen(false)}
+            />
+            <aside
+              className={`fixed top-0 right-0 bottom-0 w-[min(84vw,300px)] border-l p-4 flex flex-col justify-between gap-4 overflow-y-auto ${
+                isLight
+                  ? 'glass-popover-light border-pink-300/80 text-slate-900'
+                  : 'glass-popover border-purple-400/40 text-slate-100'
+              }`}
+            >
+              <div className="space-y-4">
+                <div className={`flex items-center justify-between gap-2 pb-3 border-b ${isLight ? 'border-pink-200/80' : 'border-white/12'}`}>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Crown className="w-4 h-4 text-purple-400 shrink-0" />
+                    <span className="font-display font-bold text-base truncate">{brandName}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMobileNavOpen(false)}
+                    aria-label="Close Menu"
+                    className={`p-1.5 rounded-xl border cursor-pointer ${
+                      isLight ? 'border-pink-200 bg-white/80 text-slate-700' : 'border-white/15 bg-white/10 text-white'
+                    }`}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <nav className="space-y-1.5">
+                  {[
+                    { id: 'intro-features', label: 'Features' },
+                    { id: 'intro-steps', label: 'How It Works' },
+                    { id: 'intro-rates', label: 'Live Rates' },
+                    { id: 'intro-faq', label: 'FAQ' },
+                  ].map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setMobileNavOpen(false);
+                        scrollToSection(item.id);
+                      }}
+                      className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                        isLight
+                          ? 'text-slate-800 hover:bg-purple-100/75'
+                          : 'text-slate-200 bg-white/[0.04] hover:bg-white/10 border border-white/8'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundManager.playPop();
+                      setMobileNavOpen(false);
+                      onExploreGuest();
+                    }}
+                    className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+                      isLight
+                        ? 'text-cyan-700 bg-cyan-50/80 border border-cyan-300/60'
+                        : 'text-cyan-300 bg-cyan-500/10 border border-cyan-400/30'
+                    }`}
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Browse Live Catalog</span>
+                  </button>
+                </nav>
+              </div>
+
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundManager.playPop();
+                    setMobileNavOpen(false);
+                    onOpenAuth('login');
+                  }}
+                  className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer ${
+                    isLight ? 'border-pink-300 bg-white text-slate-800' : 'border-white/15 bg-white/[0.06] text-white'
+                  }`}
+                >
+                  <LogIn className="w-4 h-4 text-cyan-400" />
+                  <span>Sign In</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundManager.playPop();
+                    setMobileNavOpen(false);
+                    onOpenAuth('register');
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 via-fuchsia-600 to-indigo-600 text-white text-xs font-black flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <UserPlus className="w-4 h-4 text-cyan-200" />
+                  <span>Create Free Account</span>
+                </button>
+              </div>
+            </aside>
+          </div>,
+          document.body
+        )}
 
       <main className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-5 space-y-4">
         {/* BENTO ROW 1: TOP ANIMATED COVER + MARQUEE (8 COLS) | HERO LAUNCH & METRICS (4 COLS) */}
@@ -291,7 +456,7 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
             initial={{ opacity: 0, y: 12, scale: 0.99 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-            className="lg:col-span-8 flex flex-col justify-between rounded-2xl sm:rounded-3xl overflow-hidden border border-purple-400/50 neon-frame-glow bg-[#090412] shadow-[0_22px_70px_-18px_rgba(147,51,234,0.6)]"
+            className={`lg:col-span-8 flex flex-col justify-between rounded-2xl sm:rounded-3xl overflow-hidden border neon-frame-glow ${glassSurface}`}
           >
             <div className="relative w-full aspect-[8/3] overflow-hidden">
               {!posterFailed ? (
@@ -303,18 +468,35 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
                   onError={() => setPosterFailed(true)}
                 />
               ) : (
-                <div className="w-full h-full bg-gradient-to-br from-[#240b4c] via-[#0e081a] to-[#06030d]" />
+                <div className="w-full h-full bg-gradient-to-br from-[#240b4c]/80 via-[#0e081a]/70 to-[#06030d]/80" />
               )}
 
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[#090412]/75 to-transparent" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#090412]/75 via-[#090412]/25 to-transparent" />
+              {/* Frosted Corner Glass HUD Chip */}
+              <div className="hidden sm:flex items-center gap-2 absolute top-3 left-3 px-3 py-1.5 rounded-xl bg-black/35 backdrop-blur-md border border-white/20 text-[11px] font-bold text-white/95 shadow-lg">
+                <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
+                <span className="font-mono tabular-nums">{activeServices.length.toLocaleString()} Active Servers</span>
+              </div>
               <NeonButterfly className="hidden sm:block absolute top-3 right-5 w-7 h-7 text-purple-300/90 drop-shadow-[0_0_14px_rgba(192,132,252,0.9)]" />
               <NeonButterfly className="hidden sm:block absolute bottom-4 left-4 w-5 h-5 text-cyan-300/85 drop-shadow-[0_0_12px_rgba(34,211,238,0.9)]" delay="1.2s" />
             </div>
 
-            {/* Integrated Supported Networks Marquee Strip */}
-            <div className="relative overflow-hidden border-t border-purple-500/25 bg-[#0b0616]/95 py-2">
-              <div className="pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-[#0b0616] to-transparent z-10" />
-              <div className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-[#0b0616] to-transparent z-10" />
+            {/* Integrated Supported Networks Frosted Glass Marquee Strip */}
+            <div
+              className={`relative overflow-hidden border-t py-2.5 ${
+                isLight ? 'border-pink-200/75 bg-white/40' : 'border-white/12 bg-white/[0.03]'
+              }`}
+            >
+              <div
+                className={`pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r ${
+                  isLight ? 'from-white/80' : 'from-[#0d081d]/85'
+                } to-transparent z-10`}
+              />
+              <div
+                className={`pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l ${
+                  isLight ? 'from-white/80' : 'from-[#0d081d]/85'
+                } to-transparent z-10`}
+              />
 
               <div className="animate-marquee flex items-center gap-2 px-3">
                 {[...platformShowcase, ...platformShowcase].map((p, idx) => (
@@ -325,11 +507,13 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
                       soundManager.playPop();
                       onExploreGuest();
                     }}
-                    className="chamfer-panel bg-[#130b26] border border-purple-500/30 hover:border-cyan-400/70 px-3 py-1.5 flex items-center gap-2 shrink-0 cursor-pointer transition"
+                    className={`chamfer-panel border hover:border-cyan-400/75 px-3 py-1.5 flex items-center gap-2 shrink-0 cursor-pointer transition ${glassTile}`}
                   >
                     <PlatformIcon platform={p.platform} size={16} />
-                    <span className="text-[11px] font-extrabold text-white">{p.label}</span>
-                    <span className="text-[10px] font-mono tabular-nums text-emerald-400">
+                    <span className={`text-[11px] font-extrabold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                      {p.label}
+                    </span>
+                    <span className="text-[10px] font-mono tabular-nums text-emerald-400 font-bold">
                       ₱{p.cheapestRate.toFixed(2)}
                     </span>
                   </button>
@@ -338,12 +522,12 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
             </div>
           </motion.div>
 
-          {/* Right Hero Auth & Metrics Bento Tile */}
+          {/* Right Hero Auth & Metrics Frosted Crystal Tile */}
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
-            className="lg:col-span-4 chamfer-panel rounded-2xl sm:rounded-3xl border border-purple-400/45 neon-frame-glow bg-[#0b0616]/95 p-4 sm:p-5 flex flex-col justify-between gap-3.5"
+            className={`lg:col-span-4 chamfer-panel rounded-2xl sm:rounded-3xl border neon-frame-glow p-4 sm:p-5 flex flex-col justify-between gap-3.5 ${glassSurface}`}
           >
             <div className="space-y-2.5">
               <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-cyan-300">
@@ -351,14 +535,18 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
                 <span>Next-Gen Anime SMM Panel</span>
               </div>
 
-              <h1 className="font-display text-2xl sm:text-3xl font-black tracking-tight leading-[1.1] text-white text-balance">
+              <h1
+                className={`font-display text-2xl sm:text-3xl font-black tracking-tight leading-[1.1] text-balance ${
+                  isLight ? 'text-slate-900' : 'text-white'
+                }`}
+              >
                 Scale Social Channels With{' '}
                 <span className="bg-gradient-to-r from-purple-300 via-fuchsia-300 to-cyan-300 bg-clip-text text-transparent">
                   Instant Neon Speed
                 </span>
               </h1>
 
-              <p className="text-xs text-slate-300 leading-relaxed">
+              <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
                 Direct API routing for Facebook, TikTok, Instagram, YouTube & Telegram with GCash / Maya credits and automatic refunds.
               </p>
             </div>
@@ -384,9 +572,13 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
                     soundManager.playPop();
                     onOpenAuth('login');
                   }}
-                  className="px-3 py-2 rounded-xl border border-purple-400/45 hover:border-cyan-400/70 bg-[#120923] text-purple-100 text-xs font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                  className={`px-3 py-2 rounded-xl border text-xs font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                    isLight
+                      ? `${glassTile} text-slate-800 hover:border-purple-400`
+                      : `${glassTile} hover:border-cyan-400/70 text-purple-100`
+                  }`}
                 >
-                  <LogIn className="w-3.5 h-3.5 text-cyan-300" />
+                  <LogIn className="w-3.5 h-3.5 text-cyan-400" />
                   <span>Sign In</span>
                 </button>
                 <button
@@ -395,7 +587,11 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
                     soundManager.playPop();
                     onExploreGuest();
                   }}
-                  className="px-3 py-2 rounded-xl border border-cyan-500/35 hover:border-cyan-300 bg-[#0d1224] text-cyan-300 text-xs font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                  className={`px-3 py-2 rounded-xl border text-xs font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                    isLight
+                      ? `${glassTile} border-cyan-500/40 hover:border-cyan-600 text-cyan-700`
+                      : `${glassTile} border-cyan-400/35 hover:border-cyan-300 text-cyan-300`
+                  }`}
                 >
                   <Eye className="w-3.5 h-3.5" />
                   <span>Live Catalog</span>
@@ -403,20 +599,20 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 pt-1 border-t border-purple-500/20">
-              <div className="bg-[#120a24] border border-purple-500/25 rounded-xl p-2 text-center">
+            <div className={`grid grid-cols-3 gap-2 pt-2 border-t ${isLight ? 'border-pink-200/75' : 'border-white/12'}`}>
+              <div className={`border rounded-xl p-2 text-center ${glassTile}`}>
                 <div className="text-[10px] text-slate-400">Services</div>
-                <div className="text-sm font-black font-mono tabular-nums text-white">
+                <div className={`text-sm font-black font-mono tabular-nums ${isLight ? 'text-slate-900' : 'text-white'}`}>
                   {activeServices.length.toLocaleString()}
                 </div>
               </div>
-              <div className="bg-[#120a24] border border-purple-500/25 rounded-xl p-2 text-center">
+              <div className={`border rounded-xl p-2 text-center ${glassTile}`}>
                 <div className="text-[10px] text-slate-400">From</div>
                 <div className="text-sm font-black font-mono tabular-nums text-emerald-400">
                   ₱{lowestRate.toFixed(2)}
                 </div>
               </div>
-              <div className="bg-[#120a24] border border-purple-500/25 rounded-xl p-2 text-center">
+              <div className={`border rounded-xl p-2 text-center ${glassTile}`}>
                 <div className="text-[10px] text-slate-400">Networks</div>
                 <div className="text-sm font-black font-mono tabular-nums text-cyan-300">
                   {platformShowcase.length}+
@@ -435,40 +631,44 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
                   icon: Clock,
                   title: 'True Speed Telemetry',
                   desc: 'Live order completion averages and verified start windows per server.',
-                  tone: 'text-cyan-300 border-cyan-400/40 bg-cyan-500/10',
+                  tone: 'text-cyan-300 border-cyan-400/45 bg-cyan-500/15',
                 },
                 {
                   icon: TrendingUp,
                   title: 'Wholesale Rates',
                   desc: 'Compare Best Pick, Cheapest, and Fastest servers in one visual picker.',
-                  tone: 'text-emerald-300 border-emerald-400/40 bg-emerald-500/10',
+                  tone: 'text-emerald-300 border-emerald-400/45 bg-emerald-500/15',
                 },
                 {
                   icon: ShieldCheck,
                   title: 'Auto Balance Refunds',
                   desc: 'Failed or canceled jobs credit back to your wallet automatically.',
-                  tone: 'text-purple-300 border-purple-400/40 bg-purple-500/10',
+                  tone: 'text-purple-300 border-purple-400/45 bg-purple-500/15',
                 },
                 {
                   icon: Headphones,
                   title: 'Refill & Support Queue',
                   desc: 'Protected servers include automated drop refills and ticket tracking.',
-                  tone: 'text-fuchsia-300 border-fuchsia-400/40 bg-fuchsia-500/10',
+                  tone: 'text-fuchsia-300 border-fuchsia-400/45 bg-fuchsia-500/15',
                 },
               ].map((feat) => {
                 const Icon = feat.icon;
                 return (
                   <div
                     key={feat.title}
-                    className="chamfer-panel bg-[#0d0719]/95 border border-purple-500/30 hover:border-cyan-400/60 p-3.5 space-y-1.5 transition"
+                    className={`chamfer-panel border hover:border-cyan-400/60 p-3.5 space-y-1.5 transition hover:-translate-y-0.5 ${glassCard}`}
                   >
                     <div className="flex items-center gap-2">
-                      <div className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${feat.tone}`}>
+                      <div className={`w-7 h-7 rounded-lg border backdrop-blur-md flex items-center justify-center shrink-0 ${feat.tone}`}>
                         <Icon className="w-3.5 h-3.5" />
                       </div>
-                      <h3 className="text-xs sm:text-sm font-black text-white">{feat.title}</h3>
+                      <h3 className={`text-xs sm:text-sm font-black ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                        {feat.title}
+                      </h3>
                     </div>
-                    <p className="text-[11px] text-slate-400 leading-relaxed">{feat.desc}</p>
+                    <p className={`text-[11px] leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-300/85'}`}>
+                      {feat.desc}
+                    </p>
                   </div>
                 );
               })}
@@ -508,29 +708,33 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
                       soundManager.playPop();
                       step.onClick();
                     }}
-                    className="chamfer-panel text-left bg-gradient-to-br from-[#120a24] to-[#0a0515] border border-purple-500/35 hover:border-cyan-400/70 p-3 flex items-center justify-between gap-2 cursor-pointer transition group"
+                    className={`chamfer-panel text-left border hover:border-cyan-400/70 p-3 flex items-center justify-between gap-2 cursor-pointer transition hover:-translate-y-0.5 group ${glassCard}`}
                   >
                     <div className="min-w-0">
                       <div className="font-mono text-[10px] font-black text-cyan-300">STEP {step.num}</div>
-                      <div className="text-xs font-black text-white truncate">{step.title}</div>
+                      <div className={`text-xs font-black truncate ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                        {step.title}
+                      </div>
                       <div className="text-[10px] text-purple-300 group-hover:text-cyan-200">{step.actionLabel} →</div>
                     </div>
-                    <Icon className="w-4 h-4 text-purple-400 shrink-0" />
+                    <Icon className="w-4 h-4 text-purple-400 shrink-0 group-hover:text-cyan-300 transition" />
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* Right Live Dispatch Engine Card */}
-          <div className="lg:col-span-5 chamfer-panel rounded-2xl border border-purple-400/40 bg-[#0b0616]/95 p-4 flex flex-col justify-between gap-3">
+          {/* Right Live Dispatch Engine Frosted Card */}
+          <div className={`lg:col-span-5 chamfer-panel rounded-2xl border p-4 flex flex-col justify-between gap-3 ${glassSurface}`}>
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-purple-950/80 border border-purple-400/40 flex items-center justify-center">
+                <div className={`w-8 h-8 rounded-xl border flex items-center justify-center ${glassTile}`}>
                   <Zap className="w-4 h-4 text-cyan-400" />
                 </div>
                 <div>
-                  <div className="text-xs sm:text-sm font-extrabold text-white">Live API Dispatch Engine</div>
+                  <div className={`text-xs sm:text-sm font-extrabold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                    Live API Dispatch Engine
+                  </div>
                   <div className="text-[10px] text-slate-400">Starting provider rates per platform</div>
                 </div>
               </div>
@@ -541,11 +745,13 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
               {platformShowcase.slice(0, 4).map((p) => (
                 <div
                   key={p.platform}
-                  className="bg-[#120a24]/95 border border-purple-500/25 rounded-xl px-3 py-2 flex items-center justify-between gap-2"
+                  className={`border rounded-xl px-3 py-2 flex items-center justify-between gap-2 ${glassTile}`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <PlatformIcon platform={p.platform} size={17} />
-                    <span className="text-xs font-bold text-white truncate">{p.label}</span>
+                    <span className={`text-xs font-bold truncate ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                      {p.label}
+                    </span>
                   </div>
                   <div className="flex items-center gap-2.5 shrink-0 font-mono tabular-nums text-[11px]">
                     <span className="text-slate-400">{p.totalServices} svcs</span>
@@ -556,11 +762,11 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="bg-[#120a24] border border-purple-500/25 rounded-xl p-2.5">
+              <div className={`border rounded-xl p-2.5 ${glassTile}`}>
                 <div className="text-[10px] text-slate-400">Top-Up Channels</div>
-                <div className="font-black text-purple-200">GCash & Maya</div>
+                <div className={`font-black ${isLight ? 'text-purple-700' : 'text-purple-200'}`}>GCash & Maya</div>
               </div>
-              <div className="bg-[#120a24] border border-purple-500/25 rounded-xl p-2.5">
+              <div className={`border rounded-xl p-2.5 ${glassTile}`}>
                 <div className="text-[10px] text-slate-400">Balance Guard</div>
                 <div className="font-black text-cyan-300">Auto Refunds</div>
               </div>
@@ -573,7 +779,7 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
           {featuredServices.length > 0 && (
             <div id="intro-rates" className="lg:col-span-7 space-y-2.5 scroll-mt-20">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="font-display text-base sm:text-lg font-black text-white">
+                <h2 className={`font-display text-base sm:text-lg font-black ${isLight ? 'text-slate-900' : 'text-white'}`}>
                   Recommended & Fast-Dispatch Rates
                 </h2>
                 <button
@@ -598,7 +804,7 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
                       soundManager.playPop();
                       onOpenAuth('register');
                     }}
-                    className="chamfer-panel text-left bg-[#0d0719]/95 border border-purple-500/30 hover:border-cyan-400/70 hover:-translate-y-0.5 p-3 flex flex-col justify-between gap-2 cursor-pointer transition group"
+                    className={`chamfer-panel text-left border hover:border-cyan-400/70 hover:-translate-y-0.5 p-3 flex flex-col justify-between gap-2 cursor-pointer transition group ${glassCard}`}
                   >
                     <div className="flex items-center justify-between gap-1.5">
                       <div className="flex items-center gap-1.5 min-w-0">
@@ -612,11 +818,19 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="text-xs font-bold text-white line-clamp-2 group-hover:text-cyan-100">
+                    <div
+                      className={`text-xs font-bold line-clamp-2 ${
+                        isLight ? 'text-slate-900' : 'text-white group-hover:text-cyan-100'
+                      }`}
+                    >
                       {svc.name}
                     </div>
 
-                    <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 pt-1.5 border-t border-purple-500/20">
+                    <div
+                      className={`flex items-center justify-between text-[10px] font-mono text-slate-400 pt-1.5 border-t ${
+                        isLight ? 'border-pink-200/75' : 'border-white/10'
+                      }`}
+                    >
                       <span className="text-cyan-300 font-bold truncate">
                         {svc.avgCompletionText || svc.averageTime}
                       </span>
@@ -630,7 +844,7 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
             </div>
           )}
 
-          {/* Right Column: Compact FAQ + Ready CTA */}
+          {/* Right Column: Compact Frosted Glass FAQ */}
           <div
             id="intro-faq"
             className={`${featuredServices.length > 0 ? 'lg:col-span-5' : 'lg:col-span-12'} space-y-2.5 scroll-mt-20`}
@@ -641,7 +855,7 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
                 return (
                   <div
                     key={item.q}
-                    className="chamfer-panel bg-[#0d0719]/95 border border-purple-500/30 rounded-xl overflow-hidden"
+                    className={`chamfer-panel border rounded-xl overflow-hidden transition ${glassCard}`}
                   >
                     <button
                       type="button"
@@ -651,7 +865,9 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
                       }}
                       className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer"
                     >
-                      <span className="text-xs font-extrabold text-white">{item.q}</span>
+                      <span className={`text-xs font-extrabold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                        {item.q}
+                      </span>
                       <ChevronDown
                         className={`w-3.5 h-3.5 text-cyan-300 shrink-0 transition-transform duration-200 ${
                           open ? 'rotate-180' : ''
@@ -667,7 +883,13 @@ export const LandingIntroView: React.FC<LandingIntroViewProps> = ({
                           transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
                           className="overflow-hidden"
                         >
-                          <div className="px-3.5 pb-2.5 text-[11px] text-slate-300 leading-relaxed border-t border-purple-500/15 pt-2">
+                          <div
+                            className={`px-3.5 pb-2.5 text-[11px] leading-relaxed border-t pt-2 ${
+                              isLight
+                                ? 'text-slate-600 border-pink-200/75'
+                                : 'text-slate-300 border-white/10'
+                            }`}
+                          >
                             {item.a}
                           </div>
                         </motion.div>

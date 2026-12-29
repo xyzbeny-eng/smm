@@ -34,6 +34,7 @@ interface ApiProviderViewProps {
   onAddSavedUrl?: (url: string, name: string, apiKey?: string) => Promise<boolean>;
   onDeleteSavedUrl?: (id: string) => Promise<boolean>;
   onDeleteProvider?: (providerId: string) => Promise<boolean>;
+  onOpenAdminPanel?: () => void;
 }
 
 export const ApiProviderView: React.FC<ApiProviderViewProps> = ({
@@ -45,6 +46,7 @@ export const ApiProviderView: React.FC<ApiProviderViewProps> = ({
   onAddSavedUrl,
   onDeleteSavedUrl,
   onDeleteProvider,
+  onOpenAdminPanel,
 }) => {
   // Default values or existing active provider values or localStorage auto-saved data
   const activeProv = providers[0];
@@ -166,12 +168,12 @@ export const ApiProviderView: React.FC<ApiProviderViewProps> = ({
       <div className="bg-gradient-to-r from-pink-500/10 via-purple-500/10 to-cyan-500/10 border border-pink-500/30 rounded-3xl p-6 relative overflow-hidden backdrop-blur-md">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="text-2xl">🔗</span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Server className="w-5 h-5 text-pink-400" />
               <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">
                 Site API Provider Setup
               </h1>
-              <span className="px-2.5 py-0.5 bg-pink-500/20 text-pink-300 border border-pink-500/30 rounded-full text-[11px] font-bold">
+              <span className="px-2.5 py-0.5 bg-pink-500/20 text-pink-300 border border-pink-500/30 rounded-lg text-[11px] font-bold">
                 API v2 Standard
               </span>
             </div>
@@ -180,9 +182,20 @@ export const ApiProviderView: React.FC<ApiProviderViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2 bg-slate-900/80 px-3.5 py-2 rounded-2xl border border-slate-800 text-xs text-slate-300">
-            <Server className="w-4 h-4 text-emerald-400" />
-            <span>Active Providers: <strong className="text-white">{providers.length}</strong></span>
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-2 bg-slate-900/80 px-3.5 py-2 rounded-2xl border border-slate-800 text-xs text-slate-300 tabular-nums">
+              <Server className="w-4 h-4 text-emerald-400" />
+              <span>Active Providers: <strong className="text-white">{providers.length}</strong></span>
+            </div>
+            {onOpenAdminPanel && (
+              <button
+                type="button"
+                onClick={onOpenAdminPanel}
+                className="px-3.5 py-2 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-xs font-bold text-amber-300 transition cursor-pointer whitespace-nowrap"
+              >
+                Open Control Panel
+              </button>
+            )}
           </div>
         </div>
       </div>

@@ -7,7 +7,7 @@ const READ_BATCH_SIZE = 4;
 const blobUrlCache = new Map<string, string>();
 const inflightBlobLoads = new Map<string, Promise<string | null>>();
 const failedUntilCache = new Map<string, number>();
-const FAILED_RETRY_COOLDOWN_MS = 60_000;
+const FAILED_RETRY_COOLDOWN_MS = 8_000;
 
 export function parseLocalUploadPath(src: string): { bucket: 'avatars' | 'chat'; filename: string } | null {
   const clean = (src || '').split('?')[0].trim();

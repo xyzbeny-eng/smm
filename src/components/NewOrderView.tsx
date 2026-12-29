@@ -702,6 +702,10 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
     return 'Per-service speed';
   }, [insights?.globalAvgMinutes, fastestList]);
 
+  const glassSurface = isLight ? 'glass-surface-light border-pink-300/60' : 'glass-surface border-white/15';
+  const glassCard = isLight ? 'glass-card-light border-pink-200/80' : 'glass-card border-white/15';
+  const glassTile = isLight ? 'glass-tile-light border-pink-200/75' : 'glass-tile border-white/12';
+
   return (
     <div className="space-y-4 sm:space-y-5">
       {/* ============================================================
@@ -711,11 +715,7 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
         initial={{ opacity: 0, y: 14 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-        className={`relative overflow-hidden rounded-3xl border neon-frame-glow ${
-          isLight
-            ? 'bg-gradient-to-br from-white via-purple-50 to-indigo-50 border-purple-200 shadow-xl'
-            : 'bg-[#06030c] border-purple-500/45 shadow-[0_28px_90px_-20px_rgba(147,51,234,0.55)]'
-        }`}
+        className={`relative overflow-hidden rounded-3xl border neon-frame-glow ${glassSurface}`}
       >
         {/* Ambient Cyber-Anime Aura inside Hero (radial gradients — zero GPU blur filter cost) */}
         {!isLight && (
@@ -732,9 +732,9 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
         )}
 
         {/* BENTO ROW 1: TOP ANIMATED ANIME COVER + GUARANTEES (8 COLS) | BRAND & CONTROLS TILE (4 COLS) */}
-        <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 border-b border-purple-500/25">
-          <div className="lg:col-span-8 flex flex-col justify-between bg-[#090412]">
-            <div className="relative w-full aspect-[8/3] overflow-hidden border-b border-purple-500/35">
+        <div className={`relative z-10 grid grid-cols-1 lg:grid-cols-12 border-b ${isLight ? 'border-pink-200/70' : 'border-white/12'}`}>
+          <div className={`lg:col-span-8 flex flex-col justify-between ${isLight ? 'bg-white/20' : 'bg-black/20'}`}>
+            <div className={`relative w-full aspect-[8/3] overflow-hidden border-b ${isLight ? 'border-pink-200/70' : 'border-white/12'}`}>
               {!posterImageFailed ? (
                 <AnimeMotionBanner
                   src={POSTER_IMAGE_URL}
@@ -744,7 +744,7 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                   onError={() => setPosterImageFailed(true)}
                 />
               ) : (
-                <div className="w-full h-full bg-gradient-to-br from-[#1b0b36] via-[#0d0618] to-[#06040a] flex items-center justify-center p-8 text-center">
+                <div className="w-full h-full bg-gradient-to-br from-[#1b0b36]/80 via-[#0d0618]/75 to-[#06040a]/80 flex items-center justify-center p-8 text-center">
                   <div className="space-y-2">
                     <Crown className="w-10 h-10 text-purple-300 mx-auto" />
                     <p className="font-display text-lg font-bold text-purple-100">{panelName}</p>
@@ -752,7 +752,12 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                 </div>
               )}
 
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[#06030c]/75 to-transparent" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#06030c]/75 via-[#06030c]/25 to-transparent" />
+              {/* Frosted Glass HUD Chip */}
+              <div className="hidden sm:flex items-center gap-2 absolute top-3 left-3 px-3 py-1.5 rounded-xl bg-black/35 backdrop-blur-md border border-white/20 text-[11px] font-bold text-white/95 shadow-lg">
+                <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
+                <span className="font-mono tabular-nums">{activeServices.length.toLocaleString()} Active Servers</span>
+              </div>
               <VioletButterfly
                 className="hidden sm:block absolute top-3 right-5 w-7 h-7 text-purple-300/90 drop-shadow-[0_0_16px_rgba(168,85,247,0.95)]"
                 delay="0s"
@@ -768,8 +773,8 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
             <div
               className={`grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x ${
                 isLight
-                  ? 'bg-purple-50/70 divide-purple-200 text-slate-800'
-                  : 'bg-[#0b0614]/95 divide-purple-500/20 text-purple-100'
+                  ? 'bg-white/55 divide-pink-200/70 text-slate-800'
+                  : 'bg-white/[0.04] divide-white/10 text-purple-100'
               }`}
             >
               {[
@@ -799,7 +804,7 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
           {/* Right Control Tile: Brand, Speed Stats, Picker CTA, Segmented Tabs */}
           <div
             className={`lg:col-span-4 p-4 sm:p-5 flex flex-col justify-between gap-3 border-t lg:border-t-0 lg:border-l ${
-              isLight ? 'border-purple-200' : 'border-purple-500/25'
+              isLight ? 'border-pink-200/70 bg-white/30' : 'border-white/12 bg-white/[0.025]'
             }`}
           >
             <div className="space-y-2.5">
@@ -825,8 +830,8 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                   }}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition whitespace-nowrap shrink-0 cursor-pointer ${
                     isLight
-                      ? 'bg-purple-50 text-purple-800 border-purple-200 hover:bg-purple-100'
-                      : 'bg-purple-950/60 text-purple-200 border-purple-500/35 hover:border-cyan-400/60'
+                      ? `${glassTile} text-purple-800 hover:border-purple-400`
+                      : `${glassTile} text-purple-200 hover:border-cyan-400/60`
                   }`}
                 >
                   Rules
@@ -834,8 +839,8 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
               </div>
 
               <div
-                className={`grid grid-cols-2 gap-2 text-[11px] font-mono tabular-nums p-2 rounded-xl border ${
-                  isLight ? 'bg-white border-purple-200 text-slate-700' : 'bg-[#0c0618]/90 border-purple-500/30 text-purple-100'
+                className={`grid grid-cols-2 gap-2 text-[11px] font-mono tabular-nums p-2.5 rounded-xl border ${
+                  isLight ? `${glassTile} text-slate-700` : `${glassTile} text-purple-100`
                 }`}
               >
                 <div>
@@ -868,20 +873,18 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                 }}
                 className={`w-full px-4 py-2 rounded-xl border text-xs font-extrabold transition flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
                   isLight
-                    ? 'bg-white border-purple-300 text-purple-800 hover:bg-purple-50'
-                    : 'bg-[#120923] border-purple-400/45 hover:border-cyan-400/70 text-purple-100'
+                    ? `${glassTile} text-purple-800 hover:border-purple-400`
+                    : `${glassTile} hover:border-cyan-400/70 text-purple-100`
                 }`}
               >
                 <span>Jump to Order Form</span>
-                <ArrowRight className="w-3.5 h-3.5 text-cyan-300" />
+                <ArrowRight className="w-3.5 h-3.5 text-cyan-400" />
               </button>
             </div>
 
             {/* 2x2 Grid Switcher */}
             <div
-              className={`grid grid-cols-2 gap-1.5 p-1.5 rounded-xl border ${
-                isLight ? 'bg-purple-50 border-purple-200' : 'bg-[#0b0616] border-purple-500/35'
-              }`}
+              className={`grid grid-cols-2 gap-1.5 p-1.5 rounded-xl border ${glassTile}`}
             >
               {[
                 { id: 'ratelist', label: 'Rate List', icon: Sparkles },
@@ -901,10 +904,10 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                     }}
                     className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
                       active
-                        ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-sm border border-purple-300/30'
+                        ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-sm border border-white/25'
                         : isLight
-                          ? 'text-slate-700 hover:bg-white'
-                          : 'text-slate-300 hover:text-white hover:bg-purple-950/50'
+                          ? 'text-slate-700 hover:bg-white/70'
+                          : 'text-slate-300 hover:text-white hover:bg-white/10'
                     }`}
                   >
                     <Icon className="w-3 h-3 shrink-0" />
@@ -926,18 +929,14 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                       key={group.platform}
                       className={`chamfer-panel relative p-2.5 sm:p-3 border transition-all flex flex-col justify-between gap-2 ${
                         isLight
-                          ? 'bg-white/95 border-purple-200 shadow-sm'
-                          : 'bg-[#0d0718]/95 border-purple-500/45 hover:border-cyan-400/50 shadow-[0_0_24px_-8px_rgba(168,85,247,0.4)]'
+                          ? `${glassCard}`
+                          : `${glassCard} hover:border-cyan-400/55`
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1.5 border-b border-purple-500/20 pb-1.5">
+                      <div className={`flex items-center justify-between gap-1.5 border-b pb-1.5 ${isLight ? 'border-pink-200/70' : 'border-white/10'}`}>
                         <div className="flex items-center gap-1.5 min-w-0">
                           <div
-                            className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center border shrink-0 ${
-                              isLight
-                                ? 'bg-purple-50 border-purple-200'
-                                : 'bg-[#160c28] border-purple-400/50'
-                            }`}
+                            className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center border shrink-0 ${glassTile}`}
                           >
                             <PlatformIcon platform={group.platform} size={15} />
                           </div>
@@ -973,10 +972,10 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                               onClick={() => pickServiceAndFocusOrder(svc)}
                               className={`w-full text-left px-2 py-1.5 rounded-lg border transition space-y-1 cursor-pointer group ${
                                 isPicked
-                                  ? 'bg-purple-600/30 border-cyan-400/70 text-white'
+                                  ? 'bg-purple-600/35 border-cyan-400/75 text-white shadow-[0_0_16px_-4px_rgba(34,211,238,0.45)]'
                                   : isLight
-                                    ? 'border-purple-100/80 hover:bg-purple-50 hover:border-purple-200 text-slate-800'
-                                    : 'border-purple-500/15 hover:bg-purple-950/60 hover:border-purple-400/45 text-slate-200'
+                                    ? 'border-pink-200/60 hover:bg-white/80 hover:border-purple-300 text-slate-800'
+                                    : 'border-white/8 bg-white/[0.025] hover:bg-white/[0.08] hover:border-purple-400/45 text-slate-200'
                               }`}
                             >
                               <div className="text-[11px] font-bold leading-snug line-clamp-2 group-hover:text-white">
@@ -992,8 +991,8 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                                     isPicked
                                       ? 'bg-gradient-to-r from-purple-500 to-cyan-500 text-white border-cyan-300'
                                       : isLight
-                                        ? 'bg-purple-100 text-purple-900 border-purple-300'
-                                        : 'bg-[#180d2c] text-purple-100 border-purple-400/50 group-hover:border-cyan-400/60'
+                                        ? 'bg-purple-100/80 text-purple-900 border-purple-300'
+                                        : 'bg-white/[0.07] text-purple-100 border-white/15 group-hover:border-cyan-400/60'
                                   }`}
                                 >
                                   ₱{svc.ratePer1000 < 10 ? svc.ratePer1000.toFixed(2) : svc.ratePer1000.toFixed(0)}
@@ -1043,8 +1042,8 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                           active
                             ? 'bg-gradient-to-r from-purple-600 to-cyan-600 text-white border-cyan-300/60 shadow-sm'
                             : isLight
-                              ? 'bg-purple-50 border-purple-200 text-slate-700 hover:bg-purple-100'
-                              : 'bg-[#0e081a] border-purple-500/25 text-slate-300 hover:border-purple-400/60 hover:text-white'
+                              ? `${glassTile} text-slate-700 hover:border-purple-400`
+                              : `${glassTile} text-slate-300 hover:border-purple-400/60 hover:text-white`
                         }`}
                       >
                         {p.id !== 'all' && <PlatformIcon platform={p.id} size={13} />}
@@ -1069,15 +1068,15 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                         onClick={() => pickServiceAndFocusOrder(svc)}
                         className={`chamfer-panel text-left p-3 sm:p-3.5 border transition hover:-translate-y-0.5 cursor-pointer flex flex-col justify-between gap-2 ${
                           isPicked
-                            ? 'bg-purple-600/25 border-cyan-400/75 text-white'
+                            ? 'bg-purple-600/35 border-cyan-400/75 text-white backdrop-blur-md'
                             : isLight
-                              ? 'bg-white border-purple-200 hover:border-purple-400 text-slate-900'
-                              : 'bg-[#0e081a] border-purple-500/35 hover:border-cyan-400/60 text-slate-100'
+                              ? `${glassCard} hover:border-purple-400 text-slate-900`
+                              : `${glassCard} hover:border-cyan-400/60 text-slate-100`
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <div className="w-6 h-6 rounded-lg bg-slate-950/80 border border-purple-500/30 flex items-center justify-center shrink-0">
+                            <div className={`w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 ${glassTile}`}>
                               <PlatformIcon platform={svc.platform} size={13} />
                             </div>
                             <span className="text-[11px] font-bold text-purple-300 uppercase truncate">
@@ -1143,10 +1142,10 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
             key={card.step}
             type="button"
             onClick={card.onClick}
-            className={`chamfer-panel text-left px-3.5 py-2.5 border transition cursor-pointer flex items-center justify-between gap-2.5 group ${
+            className={`chamfer-panel text-left px-3.5 py-2.5 border transition hover:-translate-y-0.5 cursor-pointer flex items-center justify-between gap-2.5 group ${
               isLight
-                ? 'bg-white border-purple-200 hover:border-purple-400 text-slate-900'
-                : 'bg-[#0d0719]/92 border-purple-500/30 hover:border-cyan-400/60 text-white'
+                ? `${glassCard} hover:border-purple-400 text-slate-900`
+                : `${glassCard} hover:border-cyan-400/60 text-white`
             }`}
           >
             <div>
@@ -1168,10 +1167,10 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
       <div id="order-workbench" ref={orderFormRef} className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
         <form
           onSubmit={handleSubmit}
-          className={`lg:col-span-8 chamfer-panel border p-4 sm:p-5 shadow-xl space-y-4 ${
+          className={`lg:col-span-8 chamfer-panel border p-4 sm:p-5 space-y-4 ${
             isLight
-              ? 'bg-white/95 text-slate-800 border-purple-200'
-              : 'bg-[#0e081a]/95 text-slate-100 border-purple-500/35 neon-frame-glow'
+              ? `${glassSurface} text-slate-800`
+              : `${glassSurface} text-slate-100 neon-frame-glow`
           }`}
         >
           {/* STEP 1: Choose Platform */}
@@ -1186,9 +1185,7 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
             </div>
 
             <div
-              className={`grid grid-cols-3 sm:grid-cols-6 gap-2 justify-items-center p-2.5 sm:p-3 rounded-2xl border ${
-                isLight ? 'bg-purple-50/50 border-purple-200' : 'bg-[#080412]/90 border-purple-500/25'
-              }`}
+              className={`grid grid-cols-3 sm:grid-cols-6 gap-2 justify-items-center p-2.5 sm:p-3 rounded-2xl border ${glassTile}`}
             >
               {platforms.map((p) => {
                 const isSelected = selectedPlatform === p.id;
@@ -1210,8 +1207,8 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                         isSelected
                           ? 'bg-gradient-to-br from-purple-600 to-cyan-600 border-cyan-300 text-white shadow-lg shadow-purple-500/40 scale-105'
                           : isLight
-                            ? 'bg-white border-purple-200 hover:border-purple-400'
-                            : 'bg-[#120b22] border-purple-500/25 hover:border-purple-400/60'
+                            ? `${glassTile} hover:border-purple-400`
+                            : `${glassTile} hover:border-cyan-400/60`
                       }`}
                     >
                       {p.id === 'all' ? (
@@ -1250,21 +1247,21 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                   <button
                     type="button"
                     onClick={() => pickServiceAndFocusOrder(quickBestInPlatform.recommended)}
-                    className="px-2.5 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-600/35 border border-purple-400/35 text-[11px] font-bold text-purple-200 whitespace-nowrap cursor-pointer transition"
+                    className="px-2.5 py-1.5 rounded-lg bg-purple-500/20 hover:bg-purple-500/35 backdrop-blur-md border border-purple-400/40 text-[11px] font-bold text-purple-200 whitespace-nowrap cursor-pointer transition"
                   >
                     Best Pick
                   </button>
                   <button
                     type="button"
                     onClick={() => pickServiceAndFocusOrder(quickBestInPlatform.cheapest)}
-                    className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-[11px] font-bold text-emerald-300 whitespace-nowrap cursor-pointer transition"
+                    className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 backdrop-blur-md border border-emerald-400/40 text-[11px] font-bold text-emerald-300 whitespace-nowrap cursor-pointer transition"
                   >
                     Cheapest
                   </button>
                   <button
                     type="button"
                     onClick={() => pickServiceAndFocusOrder(quickBestInPlatform.fastest)}
-                    className="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-[11px] font-bold text-cyan-300 whitespace-nowrap cursor-pointer transition"
+                    className="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 backdrop-blur-md border border-cyan-400/40 text-[11px] font-bold text-cyan-300 whitespace-nowrap cursor-pointer transition"
                   >
                     Fastest
                   </button>
@@ -1277,16 +1274,16 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
               onClick={() => openPickerModal(selectedPlatform === 'all' ? 'platform' : 'service')}
               className={`w-full text-left border rounded-2xl p-3 sm:p-3.5 transition flex items-center justify-between gap-3 cursor-pointer group ${
                 isLight
-                  ? 'bg-white border-purple-200 hover:border-purple-400 text-slate-900 shadow-sm'
-                  : 'bg-[#080412] border-purple-500/40 hover:border-cyan-400/75 text-white'
+                  ? `${glassTile} hover:border-purple-400 text-slate-900`
+                  : `${glassTile} hover:border-cyan-400/75 text-white`
               }`}
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <div
                   className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
                     isLight
-                      ? 'bg-purple-50 border-purple-200'
-                      : 'bg-[#130a26] border-purple-400/40 group-hover:border-cyan-400/65'
+                      ? `${glassTile}`
+                      : `${glassTile} group-hover:border-cyan-400/65`
                   }`}
                 >
                   {selectedService ? (
@@ -1341,9 +1338,7 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
             {selectedService && (
               <div
                 className={`px-3.5 py-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
-                  isLight
-                    ? 'bg-purple-50 border-purple-200 text-slate-700'
-                    : 'bg-[#080412]/90 border-purple-500/25 text-slate-300'
+                  isLight ? `${glassTile} text-slate-700` : `${glassTile} text-slate-300`
                 }`}
               >
                 <span className="font-mono tabular-nums">
@@ -1387,8 +1382,8 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                   onChange={(e) => setLink(e.target.value)}
                   className={`w-full border rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm font-mono pr-20 focus:outline-none focus:border-cyan-400 ${
                     isLight
-                      ? 'bg-white border-purple-200 text-slate-900 placeholder-slate-400'
-                      : 'bg-[#080412] border-purple-500/35 text-slate-100 placeholder-slate-500'
+                      ? `${glassTile} text-slate-900 placeholder-slate-400`
+                      : `${glassTile} text-slate-100 placeholder-slate-500`
                   }`}
                 />
                 <button
@@ -1402,7 +1397,7 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                       // clipboard blocked
                     }
                   }}
-                  className="absolute right-1.5 top-1.5 bottom-1.5 px-2.5 bg-purple-600/30 hover:bg-purple-600/50 text-purple-100 border border-purple-400/35 text-[11px] font-bold rounded-xl transition flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="absolute right-1.5 top-1.5 bottom-1.5 px-2.5 bg-purple-500/25 hover:bg-purple-500/45 backdrop-blur-md text-purple-100 border border-white/15 text-[11px] font-bold rounded-xl transition flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Copy className="w-3 h-3" />
                   <span>Paste</span>
@@ -1431,8 +1426,8 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                 placeholder={`e.g. ${selectedService?.min || 1000}`}
                 className={`w-full border rounded-2xl px-3.5 py-2.5 text-base font-black font-mono tabular-nums focus:outline-none focus:border-cyan-400 ${
                   isLight
-                    ? 'bg-white border-purple-200 text-purple-700'
-                    : 'bg-[#080412] border-purple-500/35 text-cyan-300'
+                    ? `${glassTile} text-purple-700`
+                    : `${glassTile} text-cyan-300`
                 }`}
               />
             </div>
@@ -1453,8 +1448,8 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                     isSelected
                       ? 'bg-gradient-to-r from-purple-600 to-cyan-600 text-white border-cyan-300 shadow-md'
                       : isLight
-                        ? 'bg-white border-purple-200 text-slate-700 hover:bg-purple-50'
-                        : 'bg-[#120b22] border-purple-500/30 text-slate-300 hover:border-purple-400'
+                        ? `${glassTile} text-slate-700 hover:border-purple-400`
+                        : `${glassTile} text-slate-300 hover:border-cyan-400/50`
                   }`}
                 >
                   +{preset.toLocaleString()}
@@ -1541,13 +1536,11 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
         {/* Right 4 Cols: Order Summary & Speed Specs */}
         <div className="lg:col-span-4 space-y-5">
           <div
-            className={`chamfer-panel border p-5 sm:p-6 shadow-xl space-y-4 ${
-              isLight
-                ? 'bg-white/95 border-purple-200 text-slate-900'
-                : 'bg-[#0e081a]/94 border-purple-500/35 text-slate-100'
+            className={`chamfer-panel border p-5 sm:p-6 space-y-4 ${
+              isLight ? `${glassSurface} text-slate-900` : `${glassSurface} text-slate-100`
             }`}
           >
-            <div className="flex items-center justify-between border-b border-purple-500/20 pb-3">
+            <div className={`flex items-center justify-between border-b pb-3 ${isLight ? 'border-pink-200/70' : 'border-white/12'}`}>
               <h3 className="text-sm font-black uppercase tracking-wider flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-cyan-400" />
                 <span>Order Breakdown</span>
@@ -1564,14 +1557,14 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                   <div className="font-bold text-sm mt-0.5 leading-snug">{selectedService.name}</div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-purple-500/20">
-                  <div className={`${isLight ? 'bg-purple-50 border-purple-200' : 'bg-[#080412] border-purple-500/20'} p-2.5 rounded-xl border`}>
+                <div className={`grid grid-cols-2 gap-2.5 pt-2 border-t ${isLight ? 'border-pink-200/70' : 'border-white/10'}`}>
+                  <div className={`${glassTile} p-2.5 rounded-xl border`}>
                     <div className="text-[11px] text-slate-400">Rate / 1K</div>
                     <div className="font-black text-sm font-mono tabular-nums text-purple-400">
                       ₱{selectedService.ratePer1000.toFixed(2)}
                     </div>
                   </div>
-                  <div className={`${isLight ? 'bg-purple-50 border-purple-200' : 'bg-[#080412] border-purple-500/20'} p-2.5 rounded-xl border`}>
+                  <div className={`${glassTile} p-2.5 rounded-xl border`}>
                     <div className="text-[11px] text-slate-400">Quantity</div>
                     <div className={`font-black text-sm font-mono tabular-nums ${isLight ? 'text-slate-900' : 'text-white'}`}>
                       {(typeof quantity === 'number' ? quantity : 0).toLocaleString()}
@@ -1579,7 +1572,7 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                   </div>
                 </div>
 
-                <div className={`${isLight ? 'bg-purple-50 border-purple-200' : 'bg-[#080412] border-purple-500/25'} p-3 rounded-xl border flex items-center justify-between gap-2`}>
+                <div className={`${glassTile} p-3 rounded-xl border flex items-center justify-between gap-2`}>
                   <div>
                     <div className="text-slate-400">Avg Process Time</div>
                     <div className="text-[10px] text-purple-300/80 font-semibold mt-0.5">
@@ -1598,7 +1591,7 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                   </div>
                 </div>
 
-                <div className="bg-gradient-to-r from-purple-950/80 via-[#1b0b36] to-indigo-950/80 border border-purple-400/45 p-4 rounded-2xl">
+                <div className="bg-gradient-to-r from-purple-600/30 via-fuchsia-600/20 to-indigo-600/30 backdrop-blur-md border border-white/20 p-4 rounded-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
                   <div className="text-[11px] font-bold uppercase text-purple-200">Total Charge</div>
                   <div className="text-2xl font-black font-mono tabular-nums text-white flex items-baseline justify-between mt-1">
                     <span>₱ {currentCharge.toFixed(2)}</span>
@@ -1624,7 +1617,7 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                       soundManager.playPop();
                       if (addFundsHandler) addFundsHandler();
                     }}
-                    className="w-full py-2.5 bg-purple-600/25 hover:bg-purple-600/40 border border-purple-400/45 text-purple-100 font-extrabold rounded-xl text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="w-full py-2.5 bg-purple-600/25 hover:bg-purple-600/40 backdrop-blur-md border border-purple-400/45 text-purple-100 font-extrabold rounded-xl text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <TrendingUp className="w-4 h-4 text-cyan-300" />
                     <span>Add Funds (GCash / Maya)</span>
@@ -1638,9 +1631,7 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
           {selectedService && (
             <div
               className={`chamfer-panel border p-5 space-y-3 text-xs ${
-                isLight
-                  ? 'bg-white/95 border-purple-200 text-slate-800'
-                  : 'bg-[#0e081a]/94 border-purple-500/30 text-slate-200'
+                isLight ? `${glassCard} text-slate-800` : `${glassCard} text-slate-200`
               }`}
             >
               <div className="flex items-center justify-between">
@@ -1659,12 +1650,12 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                   Expand Popup
                 </button>
               </div>
-              <p className={`${isLight ? 'bg-purple-50 border-purple-200 text-slate-700' : 'bg-[#080412] border-purple-500/20 text-slate-300'} leading-relaxed whitespace-pre-line p-3 rounded-xl border max-h-36 overflow-y-auto`}>
+              <p className={`${glassTile} ${isLight ? 'text-slate-700' : 'text-slate-300'} leading-relaxed whitespace-pre-line p-3 rounded-xl border max-h-36 overflow-y-auto`}>
                 {cleanDesc(selectedService.description) || 'Direct provider execution with automated tracking.'}
               </p>
 
               <div className="grid grid-cols-2 gap-2">
-                <div className={`${isLight ? 'bg-purple-50 border-purple-200' : 'bg-[#080412] border-purple-500/20'} p-2.5 rounded-xl border flex items-center gap-2`}>
+                <div className={`${glassTile} p-2.5 rounded-xl border flex items-center gap-2`}>
                   <Clock className="w-4 h-4 text-cyan-400 shrink-0" />
                   <div className="min-w-0">
                     <div className="text-[10px] text-slate-400 font-bold truncate">
@@ -1676,7 +1667,7 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                   </div>
                 </div>
 
-                <div className={`${isLight ? 'bg-purple-50 border-purple-200' : 'bg-[#080412] border-purple-500/20'} p-2.5 rounded-xl border flex items-center gap-2`}>
+                <div className={`${glassTile} p-2.5 rounded-xl border flex items-center gap-2`}>
                   <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
                   <div className="min-w-0">
                     <div className="text-[10px] text-slate-400 font-bold">Refill Support</div>
@@ -1714,7 +1705,7 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                     exit={{ opacity: 0, scale: 0.97, y: 8 }}
                     transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
                     onClick={(e) => e.stopPropagation()}
-                    className="bg-[#0b0616] sm:border sm:border-purple-400/55 neon-frame-glow text-slate-100 rounded-none sm:rounded-3xl w-full sm:max-w-2xl h-[100dvh] sm:h-[88dvh] flex flex-col shadow-[0_24px_90px_-10px_rgba(168,85,247,0.65)] overflow-hidden"
+                    className="glass-surface sm:border sm:border-white/20 neon-frame-glow text-slate-100 rounded-none sm:rounded-3xl w-full sm:max-w-2xl h-[100dvh] sm:h-[88dvh] flex flex-col shadow-[0_24px_90px_-10px_rgba(168,85,247,0.65)] overflow-hidden"
                   >
                     {/* Compact Modal Top Header + Inline Breadcrumb */}
                     <div className="relative overflow-hidden bg-gradient-to-r from-[#240a4f] via-[#5b1d9c] to-[#171547] px-3.5 sm:px-5 py-2.5 flex items-center justify-between gap-2 shrink-0 border-b border-purple-400/35">
@@ -1800,9 +1791,9 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                                 setModalPlatform(p.id);
                                 setModalStep('category');
                               }}
-                              className="chamfer-panel bg-gradient-to-br from-[#140b27] to-[#0c0619] border border-purple-500/30 hover:border-cyan-400/75 hover:scale-[1.01] p-4 flex flex-col items-center justify-center gap-2 text-center relative cursor-pointer transition group"
+                              className="chamfer-panel glass-card border border-white/15 hover:border-cyan-400/75 hover:scale-[1.01] p-4 flex flex-col items-center justify-center gap-2 text-center relative cursor-pointer transition group"
                             >
-                              <div className="w-11 h-11 rounded-2xl bg-[#070310] border border-purple-400/40 group-hover:border-cyan-400/70 flex items-center justify-center shadow-[0_0_16px_rgba(168,85,247,0.3)] transition">
+                              <div className="w-11 h-11 rounded-2xl glass-tile border border-white/15 group-hover:border-cyan-400/70 flex items-center justify-center shadow-[0_0_16px_rgba(168,85,247,0.3)] transition">
                                 <PlatformIcon platform={p.id} size={22} />
                               </div>
                               <span className="text-xs font-extrabold text-white group-hover:text-cyan-200 transition">
@@ -1852,7 +1843,7 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                                 setModalSelectedCategoryName(cat.name);
                                 setModalStep('service');
                               }}
-                              className="chamfer-panel bg-gradient-to-r from-[#130a26] via-[#100820] to-[#0b0516] border border-purple-500/30 hover:border-cyan-400/75 hover:-translate-y-0.5 p-3.5 flex items-center justify-between gap-3 text-left cursor-pointer transition group"
+                              className="chamfer-panel glass-card border border-white/15 hover:border-cyan-400/75 hover:-translate-y-0.5 p-3.5 flex items-center justify-between gap-3 text-left cursor-pointer transition group"
                             >
                               <div className="flex items-center gap-3 min-w-0">
                                 <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${iconTone} border flex items-center justify-center shrink-0`}>
@@ -2112,9 +2103,9 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                     exit={{ opacity: 0, scale: 0.95, y: 8 }}
                     transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
                     onClick={(e) => e.stopPropagation()}
-                    className="bg-[#0e081a] border border-purple-400/50 neon-frame-glow rounded-3xl w-full max-w-lg max-h-[85dvh] flex flex-col shadow-2xl overflow-hidden text-slate-100"
+                    className="glass-surface border border-white/20 neon-frame-glow rounded-3xl w-full max-w-lg max-h-[85dvh] flex flex-col shadow-2xl overflow-hidden text-slate-100"
                   >
-                    <div className="px-5 py-4 border-b border-purple-500/25 flex items-center justify-between bg-[#080412]">
+                    <div className="px-5 py-4 border-b border-white/12 flex items-center justify-between bg-white/[0.04]">
                       <div className="min-w-0 pr-3">
                         <div className="text-[11px] font-mono text-cyan-300">
                           #{selectedService.id} · {selectedService.platform.toUpperCase()}
@@ -2196,9 +2187,9 @@ export const NewOrderView: React.FC<NewOrderViewProps> = ({
                     exit={{ opacity: 0, scale: 0.95, y: 8 }}
                     transition={{ duration: 0.2 }}
                     onClick={(e) => e.stopPropagation()}
-                    className="bg-[#0e081a] border border-purple-400/50 neon-frame-glow rounded-3xl w-full max-w-lg max-h-[85dvh] flex flex-col shadow-2xl overflow-hidden"
+                    className="glass-surface border border-white/20 neon-frame-glow rounded-3xl w-full max-w-lg max-h-[85dvh] flex flex-col shadow-2xl overflow-hidden"
                   >
-                    <div className="px-5 py-4 border-b border-purple-500/20 flex items-center justify-between bg-[#080412]">
+                    <div className="px-5 py-4 border-b border-white/12 flex items-center justify-between bg-white/[0.04]">
                       <div>
                         <h3 className="font-display text-base font-black text-white">Terms & Service Rules</h3>
                         <p className="text-[11px] text-purple-300 font-semibold">{panelName} Order Guidelines</p>

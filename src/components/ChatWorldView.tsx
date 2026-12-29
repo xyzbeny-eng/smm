@@ -125,6 +125,7 @@ const ChatMediaImage: React.FC<{
     <img
       src={resolvedSrc}
       alt="Shared media"
+      referrerPolicy="no-referrer"
       loading="lazy"
       onLoad={onLoad}
       onError={handleError}
@@ -436,8 +437,25 @@ export const ChatWorldView: React.FC<ChatWorldViewProps> = ({
         }
 
         if (payload.type === 'chat:message' && payload.message) {
-          mergeIncomingMessage(payload.message as ChatMessage);
-          if (payload.message.userId !== user?.id) {
+          const incomingMsg = payload.message as ChatMessage;
+          mergeIncomingMessage(incomingMsg);
+          if (incomingMsg.userId && incomingMsg.avatarChibi) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.userId === incomingMsg.userId && m.avatarChibi !== incomingMsg.avatarChibi
+                  ? { ...m, avatarChibi: incomingMsg.avatarChibi }
+                  : m
+              )
+            );
+            setOnlineUsers((prev) =>
+              prev.map((u) =>
+                u.id === incomingMsg.userId && u.avatarChibi !== incomingMsg.avatarChibi
+                  ? { ...u, avatarChibi: incomingMsg.avatarChibi }
+                  : u
+              )
+            );
+          }
+          if (incomingMsg.userId !== user?.id) {
             soundManager.playPop();
           }
           return;
@@ -1011,6 +1029,7 @@ export const ChatWorldView: React.FC<ChatWorldViewProps> = ({
                   <img
                     src={mediaUrl}
                     alt="Attachment preview"
+                    referrerPolicy="no-referrer"
                     className="w-14 h-14 rounded-xl object-cover bg-slate-950"
                   />
                   <div className="min-w-0 pr-1">
@@ -1127,6 +1146,7 @@ export const ChatWorldView: React.FC<ChatWorldViewProps> = ({
           <img
             src={lightboxUrl}
             alt="Full preview"
+            referrerPolicy="no-referrer"
             onClick={(e) => e.stopPropagation()}
             className="max-w-full max-h-[88vh] rounded-2xl object-contain shadow-2xl"
           />

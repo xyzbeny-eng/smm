@@ -15,8 +15,22 @@ import {
   ServiceInsights,
 } from './types';
 import { LandingIntroView } from './components/LandingIntroView';
-import type { CustomThemeState } from './components/SiteDesignStudioModal';
 import { soundManager } from './utils/audio';
+
+interface CustomThemeState {
+  bgHex: string;
+  cardBgHex: string;
+  cardBorderHex: string;
+  accentBorderHex: string;
+  accentTextHex: string;
+  gradientFromHex: string;
+  gradientToHex: string;
+  badgeBgHex: string;
+  borderRadius: number;
+  blurStrength: number;
+  customCss: string;
+  themeName: string;
+}
 import { SiteTheme, THEMES } from './utils/theme';
 import { parseApiResponse } from './utils/apiHelper';
 import { readCachedCatalog, writeCachedCatalog } from './utils/catalogCache';
@@ -58,9 +72,6 @@ const TicketsView = lazy(() =>
 const AdminPanel = lazy(() =>
   import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel }))
 );
-const SiteDesignStudioModal = lazy(() =>
-  import('./components/SiteDesignStudioModal').then((m) => ({ default: m.SiteDesignStudioModal }))
-);
 const ChatWorldView = lazy(() =>
   import('./components/ChatWorldView').then((m) => ({ default: m.ChatWorldView }))
 );
@@ -81,7 +92,6 @@ export default function App() {
   const [theme, setTheme] = useState<SiteTheme>(
     (localStorage.getItem('chibi_site_theme') as SiteTheme) || 'amethyst'
   );
-  const [isThemeStudioOpen, setIsThemeStudioOpen] = useState(false);
   const [isAvatarEditorOpen, setIsAvatarEditorOpen] = useState(false);
   const [previewTarget, setPreviewTarget] = useState<{
     username: string;
@@ -130,29 +140,6 @@ export default function App() {
       localStorage.setItem('chibi_ai_custom_colors', JSON.stringify(merged));
       return merged;
     });
-  };
-
-  const handleResetTheme = () => {
-    const defaults: CustomThemeState = {
-      bgHex: '#06040a',
-      cardBgHex: 'rgba(14, 8, 26, 0.92)',
-      cardBorderHex: 'rgba(147, 51, 234, 0.28)',
-      accentBorderHex: 'rgba(168, 85, 247, 0.45)',
-      accentTextHex: '#c084fc',
-      gradientFromHex: '#9333ea',
-      gradientToHex: '#6366f1',
-      badgeBgHex: 'rgba(147, 51, 234, 0.18)',
-      borderRadius: 16,
-      blurStrength: 12,
-      customCss: '',
-      themeName: 'Royal Amethyst Studio',
-    };
-    setCustomTheme(defaults);
-    localStorage.removeItem('chibi_site_custom_design_studio');
-    localStorage.removeItem('chibi_ai_custom_colors');
-    setTheme('amethyst');
-    localStorage.setItem('chibi_site_theme', 'amethyst');
-    showToast('Theme reset to Royal Amethyst defaults.', 'success');
   };
 
   const handleSelectTheme = (newTheme: SiteTheme) => {
@@ -874,12 +861,14 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({ userId, amount }),
       });
+      const data = await safeJson<{ error?: string }>(res);
       if (res.ok) {
         showToast('Member balance adjusted!');
         loadAdminData();
         return true;
       }
-    } catch (e) {
+      showToast(data?.error || 'Failed to adjust balance', 'error');
+    } catch {
       showToast('Failed to adjust balance', 'error');
     }
     return false;
@@ -891,12 +880,14 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({ userId, isBlocked }),
       });
+      const data = await safeJson<{ error?: string }>(res);
       if (res.ok) {
         showToast(isBlocked ? 'User blocked' : 'User unblocked');
         loadAdminData();
         return true;
       }
-    } catch (e) {
+      showToast(data?.error || 'Block update failed', 'error');
+    } catch {
       showToast('Block error', 'error');
     }
     return false;
@@ -1041,16 +1032,76 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({ status }),
       });
+      const data = await safeJson<{ error?: string }>(res);
       if (res.ok) {
         showToast(`Order #${orderId} set to ${status}`);
         loadData(false);
         loadAdminData();
         return true;
       }
-    } catch (e) {
+      showToast(data?.error || 'Order update failed', 'error');
+    } catch {
       showToast('Order update failed', 'error');
     }
     return false;
+  };
+
+  const handleAdminSyncOrders = async () => {
+    try {
+      const res = await authFetch('/api/orders/sync', { method: 'POST' });
+      const data = await safeJson<{ success?: boolean; updatedCount?: number; orders?: SMMOrder[]; user?: User; error?: string }>(res);
+      if (res.ok && data?.success) {
+        if (Array.isArray(data.orders)) setOrders(data.orders);
+        if (data.user) setUser(data.user);
+        showToast(`Synced active orders (${data.updatedCount || 0} updated)`);
+        loadAdminData();
+        return true;
+      }
+      showToast(data?.error || 'Order sync failed', 'error');
+    } catch {
+      showToast('Order sync failed', 'error');
+    }
+    return false;
+  };
+
+  const handleAdminSyncAllBalances = async () => {
+    try {
+      const res = await authFetch('/api/admin/sync-balance', { method: 'POST' });
+      const data = await safeJson<{ success?: boolean; providers?: { id: string; name: string; balance: string; currency: string }[]; error?: string }>(res);
+      if (res.ok && data?.success) {
+        showToast('Provider balances refreshed!');
+        loadAdminData();
+        return { success: true, providers: data.providers || [] };
+      }
+      const errMsg = data?.error || 'Failed to sync provider balances';
+      showToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    } catch (e: any) {
+      const errMsg = e?.message || 'Network error syncing provider balances';
+      showToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    }
+  };
+
+  const handleAdminTestProvider = async (params: { providerId?: string; apiUrl: string; apiKey: string }) => {
+    try {
+      const res = await authFetch('/api/admin/providers/test', {
+        method: 'POST',
+        body: JSON.stringify(params),
+      });
+      const data = await safeJson<{ success?: boolean; balance?: string; currency?: string; message?: string; error?: string }>(res);
+      if (res.ok && data?.success) {
+        showToast(data.message || 'Provider API key verified!');
+        return { success: true, balance: data.balance, currency: data.currency, message: data.message };
+      }
+      const errMsg = data?.error || 'Provider verification failed';
+      showToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    } catch (e: any) {
+      const errMsg = e?.message || 'Provider verification failed';
+      showToast(errMsg, 'error');
+      return { success: false, error: errMsg };
+    }
   };
 
   const handleAdminBroadcastNotif = async (
@@ -1064,12 +1115,14 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({ title, message, category, badgeText }),
       });
+      const data = await safeJson<{ error?: string }>(res);
       if (res.ok) {
         showToast('Push alert broadcasted to all members!');
         loadData(false);
         return true;
       }
-    } catch (e) {
+      showToast(data?.error || 'Broadcast failed', 'error');
+    } catch {
       showToast('Broadcast failed', 'error');
     }
     return false;
@@ -1081,13 +1134,36 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify(sData),
       });
+      const data = await safeJson<{ error?: string }>(res);
       if (res.ok) {
         showToast('Custom SMM service created!');
         loadData();
+        loadAdminData();
         return true;
       }
-    } catch (e) {
+      showToast(data?.error || 'Service creation failed', 'error');
+    } catch {
       showToast('Service creation failed', 'error');
+    }
+    return false;
+  };
+
+  const handleAdminUpdateService = async (serviceId: number, updates: Partial<SMMService>) => {
+    try {
+      const res = await authFetch(`/api/admin/services/${serviceId}`, {
+        method: 'PUT',
+        body: JSON.stringify(updates),
+      });
+      const data = await safeJson<{ error?: string }>(res);
+      if (res.ok) {
+        showToast(`Service #${serviceId} updated!`);
+        loadData(false);
+        loadAdminData();
+        return true;
+      }
+      showToast(data?.error || 'Service update failed', 'error');
+    } catch {
+      showToast('Service update failed', 'error');
     }
     return false;
   };
@@ -1098,12 +1174,15 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify(newConfig),
       });
+      const data = await safeJson<{ error?: string }>(res);
       if (res.ok) {
         showToast('Super Admin Site Config updated!');
         loadData(false);
+        loadAdminData();
         return true;
       }
-    } catch (e) {
+      showToast(data?.error || 'Config update failed', 'error');
+    } catch {
       showToast('Config update failed', 'error');
     }
     return false;
@@ -1114,13 +1193,15 @@ export default function App() {
       const res = await authFetch(`/api/admin/services/${serviceId}`, {
         method: 'DELETE',
       });
+      const data = await safeJson<{ error?: string }>(res);
       if (res.ok) {
         showToast(`Service #${serviceId} deleted!`);
         loadData();
         loadAdminData();
         return true;
       }
-    } catch (e) {
+      showToast(data?.error || 'Delete service failed', 'error');
+    } catch {
       showToast('Delete service failed', 'error');
     }
     return false;
@@ -1132,13 +1213,34 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({ userId, role }),
       });
+      const data = await safeJson<{ error?: string }>(res);
       if (res.ok) {
         showToast(`User role updated to ${role.toUpperCase()}!`);
         loadAdminData();
         return true;
       }
-    } catch (e) {
+      showToast(data?.error || 'Role update failed', 'error');
+    } catch {
       showToast('Role update failed', 'error');
+    }
+    return false;
+  };
+
+  const handleAdminCreateAdmin = async (username: string, password: string) => {
+    try {
+      const res = await authFetch('/api/admin/users/create-admin', {
+        method: 'POST',
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await safeJson<{ user?: User; error?: string }>(res);
+      if (res.ok && data?.user) {
+        showToast(`Staff Admin @${data.user.username} created/promoted!`);
+        loadAdminData();
+        return true;
+      }
+      showToast(data?.error || 'Failed to create staff admin', 'error');
+    } catch {
+      showToast('Failed to create staff admin', 'error');
     }
     return false;
   };
@@ -1149,13 +1251,35 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({ userId, discountPercent }),
       });
+      const data = await safeJson<{ error?: string }>(res);
       if (res.ok) {
-        showToast(`Admin discount set to ${discountPercent}%!`);
+        showToast(`Discount updated to ${discountPercent}%!`);
         loadAdminData();
         return true;
       }
-    } catch (e) {
+      showToast(data?.error || 'Discount update failed', 'error');
+    } catch {
       showToast('Discount update failed', 'error');
+    }
+    return false;
+  };
+
+  const handleAdminSetGlobalDiscount = async (rate: number) => {
+    try {
+      const res = await authFetch('/api/admin/discount', {
+        method: 'POST',
+        body: JSON.stringify({ rate }),
+      });
+      const data = await safeJson<{ rate?: number; error?: string }>(res);
+      if (res.ok) {
+        showToast(`Global Admin Wholesale Discount set to ${data?.rate ?? rate}%!`);
+        loadData(false);
+        loadAdminData();
+        return true;
+      }
+      showToast(data?.error || 'Global discount update failed', 'error');
+    } catch {
+      showToast('Global discount update failed', 'error');
     }
     return false;
   };
@@ -1166,14 +1290,15 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({ multiplier }),
       });
+      const data = await safeJson<{ count?: number; error?: string }>(res);
       if (res.ok) {
-        const data = await res.json();
-        showToast(`Updated ${data.count} service prices by ${multiplier}x!`);
+        showToast(`Updated ${data?.count || 0} service prices by ${multiplier}x!`);
         loadData();
         loadAdminData();
         return true;
       }
-    } catch (e) {
+      showToast(data?.error || 'Bulk price update failed', 'error');
+    } catch {
       showToast('Bulk price update failed', 'error');
     }
     return false;
@@ -1474,13 +1599,17 @@ export default function App() {
         }
 
         /* Dynamic Layout & Glassmorphism Controls */
+        :root {
+          --glass-blur: ${Math.max(12, Math.min(24, customTheme.blurStrength || 18))}px;
+        }
+
         .rounded-2xl, .rounded-3xl {
           border-radius: ${customTheme.borderRadius || 16}px !important;
         }
         
         .backdrop-blur-xl, .backdrop-blur-md, .backdrop-blur-2xl {
-          backdrop-filter: blur(${Math.min(8, customTheme.blurStrength || 8)}px) !important;
-          -webkit-backdrop-filter: blur(${Math.min(8, customTheme.blurStrength || 8)}px) !important;
+          backdrop-filter: blur(${Math.max(10, Math.min(24, customTheme.blurStrength || 16))}px) saturate(165%) !important;
+          -webkit-backdrop-filter: blur(${Math.max(10, Math.min(24, customTheme.blurStrength || 16))}px) saturate(165%) !important;
         }
 
         ${activeColors.isLight ? `
@@ -1578,17 +1707,38 @@ export default function App() {
       {/* Ambient Royal Amethyst Neon Glow & Floating Anime Elements */}
       <div className="fixed top-0 left-0 w-full h-full overflow-hidden pointer-events-none z-0">
         <div
-          className="absolute top-[-12%] left-[-8%] w-[52vw] h-[52vw] rounded-full opacity-55"
-          style={{ background: 'radial-gradient(circle, rgba(147,51,234,0.34) 0%, rgba(126,34,206,0.12) 42%, transparent 72%)' }}
+          className="absolute top-[-14%] left-[-10%] w-[56vw] h-[56vw] rounded-full opacity-70"
+          style={{
+            background: activeColors.isLight
+              ? 'radial-gradient(circle, rgba(244,114,182,0.34) 0%, rgba(192,132,252,0.16) 45%, transparent 74%)'
+              : 'radial-gradient(circle, rgba(147,51,234,0.44) 0%, rgba(126,34,206,0.16) 44%, transparent 74%)',
+          }}
         />
         <div
-          className="absolute top-[36%] right-[-10%] w-[46vw] h-[46vw] rounded-full opacity-45"
-          style={{ background: 'radial-gradient(circle, rgba(6,182,212,0.24) 0%, rgba(56,189,248,0.08) 44%, transparent 72%)' }}
+          className="absolute top-[22%] right-[-10%] w-[50vw] h-[50vw] rounded-full opacity-65"
+          style={{
+            background: activeColors.isLight
+              ? 'radial-gradient(circle, rgba(192,132,252,0.28) 0%, rgba(251,113,133,0.12) 45%, transparent 74%)'
+              : 'radial-gradient(circle, rgba(6,182,212,0.32) 0%, rgba(56,189,248,0.12) 44%, transparent 74%)',
+          }}
         />
         <div
-          className="absolute bottom-[-12%] left-[18%] w-[48vw] h-[48vw] rounded-full opacity-45"
-          style={{ background: 'radial-gradient(circle, rgba(217,70,239,0.22) 0%, rgba(168,85,247,0.08) 44%, transparent 72%)' }}
+          className="absolute top-[52%] left-[24%] w-[44vw] h-[44vw] rounded-full opacity-45"
+          style={{
+            background: activeColors.isLight
+              ? 'radial-gradient(circle, rgba(249,168,212,0.26) 0%, transparent 70%)'
+              : 'radial-gradient(circle, rgba(99,102,241,0.26) 0%, rgba(168,85,247,0.08) 46%, transparent 72%)',
+          }}
         />
+        <div
+          className="absolute bottom-[-14%] left-[12%] w-[50vw] h-[50vw] rounded-full opacity-60"
+          style={{
+            background: activeColors.isLight
+              ? 'radial-gradient(circle, rgba(244,63,94,0.22) 0%, transparent 72%)'
+              : 'radial-gradient(circle, rgba(217,70,239,0.3) 0%, rgba(168,85,247,0.1) 44%, transparent 72%)',
+          }}
+        />
+        {!activeColors.isLight && <div className="absolute inset-0 glass-mesh-grid" />}
 
         {!activeColors.isLight && (
           <>
@@ -1621,9 +1771,11 @@ export default function App() {
         <div className="fixed bottom-20 sm:bottom-6 right-4 sm:right-6 z-50 animate-in slide-in-from-bottom-5 duration-300">
           <div
             className={`px-4 py-3 rounded-2xl shadow-2xl border flex items-center gap-2.5 text-xs font-bold ${
+              activeColors.isLight ? 'glass-card-light' : 'glass-card'
+            } ${
               toastMsg.type === 'success'
-                ? 'bg-[#0e081a]/95 border-purple-500/50 text-purple-100'
-                : 'bg-[#0e081a]/95 border-rose-500/50 text-rose-200'
+                ? 'border-purple-400/50 text-purple-100'
+                : 'border-rose-400/50 text-rose-200'
             }`}
           >
             <Sparkles className="w-4 h-4 text-purple-400 shrink-0" />
@@ -1701,7 +1853,6 @@ export default function App() {
                   onOpenAvatarEditor={() => setIsAvatarEditorOpen(true)}
                   onPreviewUser={(target) => setPreviewTarget(target)}
                   siteConfig={siteConfig}
-                  onOpenThemeStudio={() => setIsThemeStudioOpen(true)}
                   themeConfig={activeColors}
                 />
               </Suspense>
@@ -1714,7 +1865,13 @@ export default function App() {
                   className="fixed inset-0 z-40"
                   onClick={() => setIsNotifOpen(false)}
                 />
-                <div className="fixed right-4 top-20 z-50 max-w-sm w-full bg-[#0e081a]/95 border border-purple-500/35 rounded-3xl p-4 shadow-2xl space-y-3 backdrop-blur-xl">
+                <div
+                  className={`fixed right-4 top-20 z-50 max-w-sm w-full border rounded-3xl p-4 shadow-2xl space-y-3 ${
+                    activeColors.isLight
+                      ? 'glass-popover-light border-pink-300/75'
+                      : 'glass-popover border-purple-400/35'
+                  }`}
+                >
                   <div className="flex items-center justify-between border-b border-purple-500/20 pb-2">
                     <h4 className="text-xs font-black text-white uppercase tracking-wider flex items-center gap-1.5">
                       <Bell className="w-3.5 h-3.5 text-purple-400" />
@@ -1777,7 +1934,13 @@ export default function App() {
               }
             >
               {!user && guestPreviewMode && activeTab !== 'chatworld' && (
-                <div className="mb-4 rounded-2xl bg-[#10091f]/90 border border-purple-500/35 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 backdrop-blur-xl">
+                <div
+                  className={`mb-4 rounded-2xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 ${
+                    activeColors.isLight
+                      ? 'glass-card-light border-pink-300/60'
+                      : 'glass-card border-white/15'
+                  }`}
+                >
                   <div className="flex items-center gap-2 text-xs text-slate-200">
                     <button
                       type="button"
@@ -1899,6 +2062,7 @@ export default function App() {
                     onAddSavedUrl={handleAddSavedUrl}
                     onDeleteSavedUrl={handleDeleteSavedUrl}
                     onDeleteProvider={handleAdminDeleteProvider}
+                    onOpenAdminPanel={() => setActiveTab('admin')}
                   />
                 )}
 
@@ -1933,18 +2097,25 @@ export default function App() {
                     onAddProvider={handleAdminAddProvider}
                     onSaveAndSyncProvider={handleAdminSaveAndSyncProvider}
                     onSyncProvider={handleAdminSyncProvider}
+                    onTestProvider={handleAdminTestProvider}
+                    onSyncAllBalances={handleAdminSyncAllBalances}
                     onDeleteProvider={handleAdminDeleteProvider}
                     onAddSavedUrl={handleAddSavedUrl}
                     onDeleteSavedUrl={handleDeleteSavedUrl}
                     onUpdateOrderStatus={handleAdminUpdateOrderStatus}
+                    onSyncOrders={handleAdminSyncOrders}
                     onBroadcastNotif={handleAdminBroadcastNotif}
                     onAddService={handleAdminAddService}
+                    onUpdateService={handleAdminUpdateService}
                     onUpdateSiteConfig={handleAdminUpdateSiteConfig}
                     onDeleteService={handleAdminDeleteService}
                     onChangeUserRole={handleAdminChangeUserRole}
+                    onCreateAdmin={handleAdminCreateAdmin}
                     onUpdateUserDiscount={handleAdminUpdateUserDiscount}
+                    onSetGlobalDiscount={handleAdminSetGlobalDiscount}
                     onBulkUpdatePrices={handleAdminBulkUpdatePrices}
                     onDeleteUser={handleAdminDeleteUser}
+                    onPreviewUser={(target) => setPreviewTarget(target)}
                   />
                 )}
               </Suspense>
@@ -2012,24 +2183,8 @@ export default function App() {
                   handleUpdateCustomTheme(newColors);
                   handleSelectTheme('ai_custom');
                 }}
-                onOpenThemeStudio={() => setIsThemeStudioOpen(true)}
               />
             </Suspense>
-
-            {/* Live Site Design & CSS Studio Modal */}
-            {isThemeStudioOpen && (
-              <Suspense fallback={null}>
-                <SiteDesignStudioModal
-                  isOpen={isThemeStudioOpen}
-                  onClose={() => setIsThemeStudioOpen(false)}
-                  currentTheme={theme}
-                  onSelectPresetTheme={handleSelectTheme}
-                  customTheme={customTheme}
-                  onUpdateCustomTheme={handleUpdateCustomTheme}
-                  onResetTheme={handleResetTheme}
-                />
-              </Suspense>
-            )}
           </motion.div>
         )}
       </AnimatePresence>

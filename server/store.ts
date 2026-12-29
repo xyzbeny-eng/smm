@@ -518,12 +518,20 @@ class ChibiStore {
     version: number;
   } | null = null;
   private chatUnsubscribe: (() => void) | null = null;
+  private userUnsubscribe: (() => void) | null = null;
   private onRemoteChatEvent: ((event: { type: 'upsert'; message: ChatMessage } | { type: 'delete'; id: string }) => void) | null = null;
+  private onRemoteUserAvatarEvent: ((event: { userId: string; username: string; avatarChibi: string }) => void) | null = null;
 
   public setChatRealtimeListener(
     cb: (event: { type: 'upsert'; message: ChatMessage } | { type: 'delete'; id: string }) => void
   ): void {
     this.onRemoteChatEvent = cb;
+  }
+
+  public setUserAvatarRealtimeListener(
+    cb: (event: { userId: string; username: string; avatarChibi: string }) => void
+  ): void {
+    this.onRemoteUserAvatarEvent = cb;
   }
 
   constructor() {
@@ -793,8 +801,9 @@ class ChibiStore {
           });
         }
       }
-      // Start a single bounded Firestore listener so chat syncs live across ais-dev and ais-pre instances
+      // Start bounded Firestore listeners so chat & user avatars sync live across ais-dev and ais-pre instances
       this.startChatRealtimeSubscription();
+      this.startUsersRealtimeSubscription();
     } catch (err) {
       const errStr = String((err as any)?.message || err);
       if (errStr.includes('RESOURCE_EXHAUSTED') || errStr.includes('Quota limit exceeded') || errStr.includes('Quota exceeded')) {
@@ -878,6 +887,84 @@ class ChibiStore {
       );
     } catch (err) {
       console.warn('⚠️ Could not attach ChatWorld Firestore listener:', err);
+    }
+  }
+
+  private startUsersRealtimeSubscription(): void {
+    const db = getFirestoreDb();
+    if (!db || this.userUnsubscribe || this.isQuotaCoolingDown()) return;
+    try {
+      let isInitialSnapshot = true;
+      this.userUnsubscribe = onSnapshot(
+        collection(db, 'users'),
+        (snapshot) => {
+          if (isInitialSnapshot) {
+            isInitialSnapshot = false;
+            return;
+          }
+          let changed = false;
+          for (const change of snapshot.docChanges()) {
+            if (change.type === 'removed') continue;
+            const incoming = change.doc.data() as User;
+            if (!incoming || !incoming.id || !incoming.username) continue;
+            if (['admin', 'anon', 'owner'].includes(incoming.username.toLowerCase())) {
+              incoming.role = 'admin';
+            }
+            const serialized = this.serializeUserForSync(incoming);
+            const cacheKey = `users_${incoming.id}`;
+            if (this.syncedCache.get(cacheKey) === serialized) continue;
+
+            const existingIdx = this.data.users.findIndex((u) => u.id === incoming.id);
+            const prevAvatar = existingIdx !== -1 ? this.data.users[existingIdx].avatarChibi : undefined;
+            if (existingIdx === -1) {
+              this.data.users.push(incoming);
+            } else {
+              const localLastActive = this.data.users[existingIdx].lastActive;
+              this.data.users[existingIdx] = {
+                ...incoming,
+                lastActive: localLastActive && (!incoming.lastActive || localLastActive > incoming.lastActive)
+                  ? localLastActive
+                  : incoming.lastActive,
+              };
+            }
+            this.syncedCache.set(cacheKey, serialized);
+            changed = true;
+
+            const nextAvatar = incoming.avatarChibi || 'neko';
+            if (prevAvatar !== nextAvatar) {
+              if (this.data.chatMessages) {
+                for (const m of this.data.chatMessages) {
+                  if (m.userId === incoming.id) {
+                    m.avatarChibi = nextAvatar;
+                  }
+                }
+              }
+              this.onRemoteUserAvatarEvent?.({
+                userId: incoming.id,
+                username: incoming.username,
+                avatarChibi: nextAvatar,
+              });
+            }
+          }
+
+          if (changed) {
+            try {
+              fs.writeFileSync(DATA_FILE, JSON.stringify(this.data), 'utf-8');
+            } catch {
+              // ignore disk write error
+            }
+          }
+        },
+        (err) => {
+          const errStr = String((err as any)?.message || err);
+          if (errStr.includes('RESOURCE_EXHAUSTED') || errStr.includes('Quota')) {
+            this.quotaCooldownUntil = Date.now() + 10 * 60_000;
+          }
+          console.warn('⚠️ Users Firestore realtime listener paused:', errStr);
+        }
+      );
+    } catch (err) {
+      console.warn('⚠️ Could not attach Users Firestore listener:', err);
     }
   }
 
@@ -1216,6 +1303,37 @@ class ChibiStore {
       if (persist) {
         this.saveStore();
       }
+    }
+    return user;
+  }
+
+  public updateUserAvatar(user: User, avatarChibi: string): User {
+    user.avatarChibi = avatarChibi;
+    this.updateUser(user, true);
+
+    if (this.data.chatMessages) {
+      for (const m of this.data.chatMessages) {
+        if (m.userId === user.id) {
+          m.avatarChibi = avatarChibi;
+        }
+      }
+      try {
+        fs.writeFileSync(DATA_FILE, JSON.stringify(this.data), 'utf-8');
+      } catch {
+        // ignore disk write error
+      }
+    }
+
+    const db = getFirestoreDb();
+    if (db && !this.isQuotaCoolingDown()) {
+      const serialized = this.serializeUserForSync(user);
+      setDoc(doc(db, 'users', user.id), cleanUndefined(user))
+        .then(() => {
+          this.syncedCache.set(`users_${user.id}`, serialized);
+        })
+        .catch(() => {
+          // covered by debounced syncToFirestore
+        });
     }
     return user;
   }
@@ -3370,9 +3488,31 @@ class ChibiStore {
 
   public updateSiteConfig(config: Partial<SiteConfig>, adminUsername: string): SiteConfig {
     const current = this.getSiteConfig();
+    const numMarkup = config.globalMarkupPercent !== undefined ? Number(config.globalMarkupPercent) : current.globalMarkupPercent;
+    const numMinDep = config.minDepositAmount !== undefined ? Number(config.minDepositAmount) : current.minDepositAmount;
+    const numSignupBal = config.defaultSignupBalance !== undefined ? Number(config.defaultSignupBalance) : current.defaultSignupBalance;
+    const numAdminDisc = config.adminDiscountRate !== undefined ? Number(config.adminDiscountRate) : current.adminDiscountRate;
+
     this.data.siteConfig = {
       ...current,
-      ...config,
+      siteName: config.siteName !== undefined ? String(config.siteName).trim() || current.siteName : current.siteName,
+      siteSlogan: config.siteSlogan !== undefined ? String(config.siteSlogan).trim() : current.siteSlogan,
+      currencySymbol: config.currencySymbol !== undefined ? String(config.currencySymbol).trim() || current.currencySymbol : current.currencySymbol,
+      currencyCode: config.currencyCode !== undefined ? String(config.currencyCode).trim().toUpperCase() || current.currencyCode : current.currencyCode,
+      globalMarkupPercent: !isNaN(numMarkup) ? Math.max(0, Math.min(500, numMarkup)) : current.globalMarkupPercent,
+      minDepositAmount: !isNaN(numMinDep) ? Math.max(1, numMinDep) : current.minDepositAmount,
+      defaultSignupBalance: !isNaN(numSignupBal) ? Math.max(0, numSignupBal) : current.defaultSignupBalance,
+      adminDiscountRate: !isNaN(Number(numAdminDisc)) ? Math.max(0, Math.min(100, Number(numAdminDisc))) : current.adminDiscountRate,
+      maintenanceMode: config.maintenanceMode !== undefined ? Boolean(config.maintenanceMode) : current.maintenanceMode,
+      autoForwardOrders: config.autoForwardOrders !== undefined ? Boolean(config.autoForwardOrders) : current.autoForwardOrders,
+      announcementText: config.announcementText !== undefined ? String(config.announcementText).trim() : current.announcementText,
+      supportTelegram: config.supportTelegram !== undefined ? String(config.supportTelegram).trim() : current.supportTelegram,
+      supportEmail: config.supportEmail !== undefined ? String(config.supportEmail).trim() : current.supportEmail,
+      gcashNumber: config.gcashNumber !== undefined ? String(config.gcashNumber).trim() : current.gcashNumber,
+      gcashAccountName: config.gcashAccountName !== undefined ? String(config.gcashAccountName).trim() : current.gcashAccountName,
+      mayaNumber: config.mayaNumber !== undefined ? String(config.mayaNumber).trim() : current.mayaNumber,
+      mayaAccountName: config.mayaAccountName !== undefined ? String(config.mayaAccountName).trim() : current.mayaAccountName,
+      manualPaymentInstructions: config.manualPaymentInstructions !== undefined ? String(config.manualPaymentInstructions).trim() : current.manualPaymentInstructions,
     };
     this.saveStore();
 
@@ -3387,14 +3527,15 @@ class ChibiStore {
   }
 
   public setAdminDiscountRate(percent: number, adminUsername: string): number {
+    const cleanPercent = Math.min(100, Math.max(0, Math.round((Number(percent) || 0) * 100) / 100));
     const config = this.getSiteConfig();
-    config.adminDiscountRate = percent;
+    config.adminDiscountRate = cleanPercent;
     this.data.siteConfig = config;
 
     // Apply wholesale discount to all current admin profiles
     this.data.users.forEach((u) => {
       if (u.role === 'admin') {
-        u.customDiscount = percent;
+        u.customDiscount = cleanPercent;
       }
     });
 
@@ -3403,12 +3544,12 @@ class ChibiStore {
     this.logAdminActivity(
       adminUsername,
       `@${adminUsername} ⚡ changed wholesale discount`,
-      `Applied wholesale Admin Discount rate of ${percent}% across active admin roles.`,
+      `Applied wholesale Admin Discount rate of ${cleanPercent}% across active admin roles.`,
       'DISCOUNT_CHANGE',
       'admin'
     );
 
-    return percent;
+    return cleanPercent;
   }
 
   public updateUserCustomDiscount(userId: string, discountPercent: number, adminUsername: string): User | null {
@@ -3422,7 +3563,7 @@ class ChibiStore {
     this.logAdminActivity(
       adminUsername,
       `@${adminUsername} ⚡ updated discount for @${user.username}`,
-      `Set custom admin discount rate for @${user.username} to ${val}%.`,
+      `Set custom discount rate for @${user.username} to ${val}%.`,
       'DISCOUNT_CHANGE',
       user.username
     );
@@ -3430,16 +3571,23 @@ class ChibiStore {
     return user;
   }
 
-  public createAdminUser(username: string, password: string, adminUsername: string): User {
-    const cleanUsername = username.trim().toLowerCase();
+  public createAdminUser(username: string, _password: string, adminUsername: string): User {
+    const cleanUsername = username.trim().toLowerCase().replace(/^@+/, '');
+    if (cleanUsername.length < 3 || !/^[a-z0-9_.-]+$/.test(cleanUsername)) {
+      throw new Error('Username must be at least 3 characters (letters, numbers, _, ., -).');
+    }
+
     const existing = this.data.users.find((u) => u.username.toLowerCase() === cleanUsername);
     if (existing) {
       existing.role = 'admin';
+      if (existing.customDiscount === undefined) {
+        existing.customDiscount = this.data.siteConfig?.adminDiscountRate || 25;
+      }
       this.saveStore();
       this.logAdminActivity(
         adminUsername,
-        `@${adminUsername} ⚡ changed @${existing.username}`,
-        `Registered a new secondary Admin account: @${existing.username}`,
+        `@${adminUsername} ⚡ promoted @${existing.username}`,
+        `Promoted existing member @${existing.username} to Staff Admin role.`,
         'PROMOTE',
         existing.username
       );
@@ -3464,8 +3612,8 @@ class ChibiStore {
 
     this.logAdminActivity(
       adminUsername,
-      `@${adminUsername} ⚡ changed @${newUser.username}`,
-      `Registered a new secondary Admin account: @${newUser.username}`,
+      `@${adminUsername} ⚡ created staff @${newUser.username}`,
+      `Registered a new Staff Admin account: @${newUser.username}`,
       'PROMOTE',
       newUser.username
     );
@@ -3573,10 +3721,16 @@ class ChibiStore {
   private enrichChatMessage(msg: ChatMessage): ChatMessage {
     const liveUser = this.data.users.find((u) => u.id === msg.userId);
     if (!liveUser) return msg;
+    const liveAvatar = liveUser.avatarChibi || '';
+    const msgAvatar = msg.avatarChibi || '';
+    const resolvedAvatar =
+      liveAvatar && (liveAvatar !== 'neko' || !msgAvatar || msgAvatar === 'neko')
+        ? liveAvatar
+        : msgAvatar || 'neko';
     return {
       ...msg,
       username: liveUser.username,
-      avatarChibi: liveUser.avatarChibi || msg.avatarChibi || 'neko',
+      avatarChibi: resolvedAvatar,
       role: liveUser.role || msg.role,
     };
   }

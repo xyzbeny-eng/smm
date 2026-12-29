@@ -128,6 +128,7 @@ export const AvatarEditorModal: React.FC<AvatarEditorModalProps> = ({
                 <img
                   src={draftAvatar}
                   alt={username}
+                  referrerPolicy="no-referrer"
                   onError={() => setPreviewFailed(true)}
                   className="w-full h-full rounded-full object-cover bg-slate-950"
                 />

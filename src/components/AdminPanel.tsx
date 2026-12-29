@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   BarChart3,
   Users,
@@ -8,7 +8,6 @@ import {
   Minus,
   Search,
   Send,
-  Database,
   Lock,
   DollarSign,
   Layers,
@@ -25,17 +24,19 @@ import {
   AlertTriangle,
   Link as LinkIcon,
   Key,
-  Heart,
   Eye,
   EyeOff,
   Save,
   Check,
-  Globe,
-  ExternalLink,
   Wallet,
   ArrowUpRight,
   ArrowDownRight,
   Percent,
+  Copy,
+  Edit3,
+  UserPlus,
+  Power,
+  ExternalLink,
 } from 'lucide-react';
 import {
   AnalyticsReport,
@@ -48,9 +49,9 @@ import {
   SiteConfig,
   SavedApiEndpoint,
   PaymentDeposit,
+  Platform,
 } from '../types';
 import { ChibiAvatar } from './ChibiAvatars';
-import { parseApiResponse } from '../utils/apiHelper';
 import { soundManager } from '../utils/audio';
 
 interface AdminPanelProps {
@@ -85,19 +86,72 @@ interface AdminPanelProps {
     replaceExistingServices?: boolean;
   }) => Promise<{ success: boolean; balance?: string; currency?: string; syncedCount?: number; error?: string }>;
   onSyncProvider: (providerId: string) => Promise<boolean>;
+  onTestProvider?: (params: {
+    providerId?: string;
+    apiUrl: string;
+    apiKey: string;
+  }) => Promise<{ success: boolean; balance?: string; currency?: string; message?: string; error?: string }>;
+  onSyncAllBalances?: () => Promise<{
+    success: boolean;
+    providers?: { id: string; name: string; balance: string; currency: string }[];
+    error?: string;
+  }>;
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => Promise<boolean>;
+  onSyncOrders?: () => Promise<boolean>;
   onBroadcastNotif: (title: string, message: string, category: string, badgeText?: string) => Promise<boolean>;
   onAddService: (data: Partial<SMMService>) => Promise<boolean>;
+  onUpdateService?: (serviceId: number, updates: Partial<SMMService>) => Promise<boolean>;
   onUpdateSiteConfig?: (data: Partial<SiteConfig>) => Promise<boolean>;
   onDeleteService?: (serviceId: number) => Promise<boolean>;
   onDeleteProvider?: (providerId: string) => Promise<boolean>;
   onAddSavedUrl?: (url: string, name?: string, key?: string) => Promise<boolean>;
   onDeleteSavedUrl?: (id: string) => Promise<boolean>;
   onChangeUserRole?: (userId: string, role: 'user' | 'admin') => Promise<boolean>;
+  onCreateAdmin?: (username: string, password: string) => Promise<boolean>;
   onUpdateUserDiscount?: (userId: string, discountPercent: number) => Promise<boolean>;
+  onSetGlobalDiscount?: (rate: number) => Promise<boolean>;
   onBulkUpdatePrices?: (multiplier: number) => Promise<boolean>;
   onDeleteUser?: (userId: string) => Promise<boolean>;
+  onPreviewUser?: (target: { username: string; avatarChibi?: string; role?: string }) => void;
 }
+
+type AdminTabId =
+  | 'deposits'
+  | 'orders'
+  | 'users'
+  | 'services'
+  | 'providers'
+  | 'site_config'
+  | 'admin_discount'
+  | 'analytics'
+  | 'broadcast'
+  | 'logs';
+
+const PLATFORMS: Platform[] = [
+  'instagram',
+  'tiktok',
+  'youtube',
+  'facebook',
+  'telegram',
+  'twitter',
+  'spotify',
+  'twitch',
+  'discord',
+  'shopee',
+  'lazada',
+  'kick',
+  'rumble',
+  'other',
+];
+
+const ORDER_STATUSES: OrderStatus[] = [
+  'Pending',
+  'Processing',
+  'In Progress',
+  'Completed',
+  'Partial',
+  'Canceled',
+];
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
   currentUser,
@@ -119,27 +173,59 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onAddProvider,
   onSaveAndSyncProvider,
   onSyncProvider,
+  onTestProvider,
+  onSyncAllBalances,
   onUpdateOrderStatus,
+  onSyncOrders,
   onBroadcastNotif,
   onAddService,
+  onUpdateService,
   onUpdateSiteConfig,
   onDeleteService,
   onDeleteProvider,
   onAddSavedUrl,
   onDeleteSavedUrl,
   onChangeUserRole,
+  onCreateAdmin,
   onUpdateUserDiscount,
+  onSetGlobalDiscount,
   onBulkUpdatePrices,
   onDeleteUser,
+  onPreviewUser,
 }) => {
-  // Check if owner or anon user
-  const isOwnerOrAnon = !currentUser || ['owner', 'anon'].includes(currentUser.username?.toLowerCase() || '') || currentUser.isAnonymous;
+  const isSuperAdmin = Boolean(
+    currentUser && ['owner', 'anon'].includes(currentUser.username?.toLowerCase() || '')
+  );
+  const isAnonOwner = currentUser?.username?.toLowerCase() === 'anon';
 
-  const hasPendingDeposits = deposits.some((d) => d.status === 'Pending');
-  const [activeAdminTab, setActiveAdminTab] = useState<
-    'site_config' | 'deposits' | 'analytics' | 'providers' | 'services' | 'users' | 'orders' | 'logs' | 'broadcast' | 'admin_discount'
-  >(hasPendingDeposits || !isOwnerOrAnon ? 'deposits' : 'site_config');
-  const [isRefreshingDeposits, setIsRefreshingDeposits] = useState(false);
+  const pendingDepositsCount = deposits.filter((d) => d.status === 'Pending').length;
+  const activeOrdersCount = orders.filter((o) =>
+    ['Pending', 'Processing', 'In Progress'].includes(o.status)
+  ).length;
+
+  const [activeAdminTab, setActiveAdminTab] = useState<AdminTabId>(() => {
+    if (pendingDepositsCount > 0) return 'deposits';
+    return isSuperAdmin ? 'site_config' : 'deposits';
+  });
+
+  // Redirect away from Super Admin tabs if role changes
+  useEffect(() => {
+    const superOnlyTabs: AdminTabId[] = ['site_config', 'services', 'providers'];
+    if (!isSuperAdmin && superOnlyTabs.includes(activeAdminTab)) {
+      setActiveAdminTab('deposits');
+    }
+  }, [isSuperAdmin, activeAdminTab]);
+
+  // Confirmation gate state (replaces window.confirm across entire panel)
+  const [confirmActionKey, setConfirmActionKey] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const copyText = (text: string, key: string) => {
+    navigator.clipboard?.writeText(text);
+    soundManager.playPop();
+    setCopiedId(key);
+    setTimeout(() => setCopiedId((prev) => (prev === key ? null : prev)), 1500);
+  };
 
   // Site Config State
   const [cfgName, setCfgName] = useState(siteConfig?.siteName || 'ChibiBoost SMM');
@@ -150,37 +236,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [cfgMinDep, setCfgMinDep] = useState<number | string>(siteConfig?.minDepositAmount ?? 50);
   const [cfgSignupBal, setCfgSignupBal] = useState<number | string>(siteConfig?.defaultSignupBalance ?? 0);
   const [cfgMaint, setCfgMaint] = useState(siteConfig?.maintenanceMode || false);
-  const [cfgAutoFwd, setCfgAutoFwd] = useState(siteConfig?.autoForwardOrders || true);
+  const [cfgAutoFwd, setCfgAutoFwd] = useState(siteConfig?.autoForwardOrders ?? true);
   const [cfgAnnounce, setCfgAnnounce] = useState(siteConfig?.announcementText || '');
   const [cfgTelegram, setCfgTelegram] = useState(siteConfig?.supportTelegram || '');
   const [cfgEmail, setCfgEmail] = useState(siteConfig?.supportEmail || '');
-  // Manual Payment Settings
   const [cfgGcashNumber, setCfgGcashNumber] = useState(siteConfig?.gcashNumber || '09918273645');
-  const [cfgGcashAccountName, setCfgGcashAccountName] = useState(siteConfig?.gcashAccountName || 'SITE OWNER / CHIBIBOOST');
+  const [cfgGcashAccountName, setCfgGcashAccountName] = useState(
+    siteConfig?.gcashAccountName || 'SITE OWNER / CHIBIBOOST'
+  );
   const [cfgMayaNumber, setCfgMayaNumber] = useState(siteConfig?.mayaNumber || '09918273645');
-  const [cfgMayaAccountName, setCfgMayaAccountName] = useState(siteConfig?.mayaAccountName || 'SITE OWNER / CHIBIBOOST');
-  const [cfgManualInstructions, setCfgManualInstructions] = useState(siteConfig?.manualPaymentInstructions || '');
-
-  // Bulk Price multiplier state
-  const [bulkMultiplier, setBulkMultiplier] = useState<number | string>(1.1);
-
-  // Super Admin Services 10 by 10 Load More State
-  const [visibleServicesCount, setVisibleServicesCount] = useState<number>(10);
-  const [adminServiceSearch, setAdminServiceSearch] = useState<string>('');
-  const [servName, setServName] = useState<string>('');
-  const [servCat, setServCat] = useState<string>('General');
-  const [servPlatform, setServPlatform] = useState<string>('other');
-  const [servRate, setServRate] = useState<number | string>('');
-
-  // Live timer for real-time online/offline calculation
-  const [nowTime, setNowTime] = useState<number>(Date.now());
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setNowTime(Date.now());
-    }, 10000);
-    return () => clearInterval(timer);
-  }, []);
+  const [cfgMayaAccountName, setCfgMayaAccountName] = useState(
+    siteConfig?.mayaAccountName || 'SITE OWNER / CHIBIBOOST'
+  );
+  const [cfgManualInstructions, setCfgManualInstructions] = useState(
+    siteConfig?.manualPaymentInstructions || ''
+  );
+  const [isSavingConfig, setIsSavingConfig] = useState(false);
 
   useEffect(() => {
     if (siteConfig) {
@@ -206,16 +277,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleSaveSiteConfig = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onUpdateSiteConfig) return;
+    if (!onUpdateSiteConfig || !isSuperAdmin) return;
+    setIsSavingConfig(true);
     soundManager.playPop();
     const ok = await onUpdateSiteConfig({
-      siteName: cfgName,
-      siteSlogan: cfgSlogan,
-      currencySymbol: cfgSymbol,
-      currencyCode: cfgCode,
-      globalMarkupPercent: Number(cfgMarkup),
-      minDepositAmount: Number(cfgMinDep),
-      defaultSignupBalance: Number(cfgSignupBal),
+      siteName: cfgName.trim() || 'ChibiBoost SMM',
+      siteSlogan: cfgSlogan.trim(),
+      currencySymbol: cfgSymbol.trim() || '₱',
+      currencyCode: cfgCode.trim().toUpperCase() || 'PHP',
+      globalMarkupPercent: Number(cfgMarkup) || 0,
+      minDepositAmount: Math.max(1, Number(cfgMinDep) || 50),
+      defaultSignupBalance: Math.max(0, Number(cfgSignupBal) || 0),
       maintenanceMode: cfgMaint,
       autoForwardOrders: cfgAutoFwd,
       announcementText: cfgAnnounce,
@@ -227,20 +299,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       mayaAccountName: cfgMayaAccountName,
       manualPaymentInstructions: cfgManualInstructions,
     });
-    if (ok) {
-      soundManager.playSuccessChime();
-    }
+    setIsSavingConfig(false);
+    if (ok) soundManager.playSuccessChime();
   };
 
-  // Balance adjustment & Member filter state
-  const [selectedUserId, setSelectedUserId] = useState('');
-  const [balanceAction, setBalanceAction] = useState<'add' | 'deduct'>('add');
-  const [adjustAmountInput, setAdjustAmountInput] = useState<number | string>(100);
-  const [memberListSearch, setMemberListSearch] = useState('');
-  const [memberStatusTab, setMemberStatusTab] = useState<'all' | 'online' | 'offline'>('all');
-  const [adminDiscountInputs, setAdminDiscountInputs] = useState<Record<string, number>>({});
-
-  // Cash-in Deposits state
+  // Deposits state
+  const [isRefreshingDeposits, setIsRefreshingDeposits] = useState(false);
   const [depositFilter, setDepositFilter] = useState<'all' | 'Pending' | 'Completed' | 'Rejected'>('Pending');
   const [depositSearch, setDepositSearch] = useState('');
   const [approvingDepositId, setApprovingDepositId] = useState<string | null>(null);
@@ -252,7 +316,58 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [directRef, setDirectRef] = useState('');
   const [isDirectCrediting, setIsDirectCrediting] = useState(false);
 
-  // New Provider & Live Sync state
+  // Orders state
+  const [orderSearch, setOrderSearch] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | 'active' | OrderStatus>('all');
+  const [visibleOrdersCount, setVisibleOrdersCount] = useState(25);
+  const [isSyncingOrders, setIsSyncingOrders] = useState(false);
+
+  // Users & Balance Management state
+  const [selectedUserId, setSelectedUserId] = useState('');
+  const [balanceAction, setBalanceAction] = useState<'add' | 'deduct'>('add');
+  const [adjustAmountInput, setAdjustAmountInput] = useState<number | string>(100);
+  const [memberListSearch, setMemberListSearch] = useState('');
+  const [memberStatusTab, setMemberStatusTab] = useState<'all' | 'online' | 'offline' | 'admins' | 'blocked'>('all');
+  const [newStaffUsername, setNewStaffUsername] = useState('');
+  const [newStaffPassword, setNewStaffPassword] = useState('admin123');
+  const [isCreatingStaff, setIsCreatingStaff] = useState(false);
+
+  // Discounts state
+  const [adminDiscountInputs, setAdminDiscountInputs] = useState<Record<string, number>>({});
+  const [globalDiscountInput, setGlobalDiscountInput] = useState<number>(siteConfig?.adminDiscountRate ?? 25);
+  const [isSavingGlobalDiscount, setIsSavingGlobalDiscount] = useState(false);
+
+  useEffect(() => {
+    if (siteConfig?.adminDiscountRate !== undefined) {
+      setGlobalDiscountInput(siteConfig.adminDiscountRate);
+    }
+  }, [siteConfig?.adminDiscountRate]);
+
+  // Services state
+  const [bulkMultiplier, setBulkMultiplier] = useState<number | string>(1.1);
+  const [visibleServicesCount, setVisibleServicesCount] = useState<number>(10);
+  const [adminServiceSearch, setAdminServiceSearch] = useState<string>('');
+  const [serviceStatusFilter, setServiceStatusFilter] = useState<'all' | 'active' | 'paused'>('all');
+  const [servName, setServName] = useState<string>('');
+  const [servCat, setServCat] = useState<string>('General');
+  const [servPlatform, setServPlatform] = useState<Platform>('instagram');
+  const [servRate, setServRate] = useState<number | string>('');
+  const [servMin, setServMin] = useState<number | string>(100);
+  const [servMax, setServMax] = useState<number | string>(50000);
+  const [servDesc, setServDesc] = useState<string>('');
+  const [editingServiceId, setEditingServiceId] = useState<number | null>(null);
+  const [editServiceDraft, setEditServiceDraft] = useState<{
+    name: string;
+    category: string;
+    platform: Platform;
+    ratePer1000: string;
+    min: string;
+    max: string;
+    isActive: boolean;
+  } | null>(null);
+  const [isSavingServiceEdit, setIsSavingServiceEdit] = useState(false);
+
+  // Provider state
   const [selectedProviderId, setSelectedProviderId] = useState<string>('');
   const [provName, setProvName] = useState('');
   const [provUrl, setProvUrl] = useState('');
@@ -261,8 +376,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [replaceExisting, setReplaceExisting] = useState<boolean>(true);
   const [showApiKey, setShowApiKey] = useState<boolean>(false);
   const [isSavingAndSyncing, setIsSavingAndSyncing] = useState<boolean>(false);
-  const [isCheckingBalance, setIsCheckingBalance] = useState<boolean>(false);
+  const [isTestingConn, setIsTestingConn] = useState<boolean>(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const [isSyncingAllBalances, setIsSyncingAllBalances] = useState<boolean>(false);
+  const [providerBalances, setProviderBalances] = useState<Record<string, string>>({});
   const [savedUrlNameInput, setSavedUrlNameInput] = useState('');
   const [syncStatusBanner, setSyncStatusBanner] = useState<{
     type: 'success' | 'error' | 'info';
@@ -272,7 +390,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     count?: number;
   } | null>(null);
 
-  // Auto-populate from existing providers on load if inputs empty
   useEffect(() => {
     if (providers && providers.length > 0 && !provUrl) {
       const p = providers[0];
@@ -280,42 +397,87 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setProvName(p.name || 'Master SMM Provider');
       setProvUrl(p.apiUrl || '');
       setProvKey(p.apiKey || '');
-      setProvMargin(p.marginPercent || 20);
+      setProvMargin(p.marginPercent ?? 20);
     }
-  }, [providers]);
+  }, [providers, provUrl]);
 
-  const [isSyncingAllBalances, setIsSyncingAllBalances] = useState<boolean>(false);
+  // Broadcast & Logs state
+  const [notifTitle, setNotifTitle] = useState('');
+  const [notifMsg, setNotifMsg] = useState('');
+  const [notifCategory, setNotifCategory] = useState<'promo' | 'service_update' | 'system'>('promo');
+  const [notifBadge, setNotifBadge] = useState('PROMO');
+  const [logSearch, setLogSearch] = useState('');
+  const [logTagFilter, setLogTagFilter] = useState<string>('all');
 
+  // Online/offline live timer
+  const [nowTime, setNowTime] = useState<number>(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNowTime(Date.now()), 10000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const getMemberActivity = (memberUser: User) => {
+    const isSelf = currentUser && currentUser.id === memberUser.id;
+    if (isSelf) {
+      return { isOnline: true, timeAgoText: 'Active now (You)', minutesAgo: 0 };
+    }
+    const rawLastActive = memberUser.lastActive || memberUser.createdAt;
+    if (!rawLastActive) {
+      return { isOnline: false, timeAgoText: 'Offline', minutesAgo: 99999 };
+    }
+    const lastActiveMs = new Date(rawLastActive).getTime();
+    if (isNaN(lastActiveMs) || lastActiveMs <= 0) {
+      return { isOnline: false, timeAgoText: 'Offline', minutesAgo: 99999 };
+    }
+    const diffMs = Math.max(0, nowTime - lastActiveMs);
+    const totalMinutes = Math.floor(diffMs / 60000);
+    if (totalMinutes < 3) {
+      const timeAgoText =
+        totalMinutes <= 0 ? 'Active now' : `${totalMinutes} min${totalMinutes === 1 ? '' : 's'} ago`;
+      return { isOnline: true, timeAgoText, minutesAgo: totalMinutes };
+    }
+    if (totalMinutes < 60) {
+      return { isOnline: false, timeAgoText: `${totalMinutes}m ago`, minutesAgo: totalMinutes };
+    }
+    if (totalMinutes < 1440) {
+      const hrs = Math.floor(totalMinutes / 60);
+      return { isOnline: false, timeAgoText: `${hrs}h ago`, minutesAgo: totalMinutes };
+    }
+    const days = Math.floor(totalMinutes / 1440);
+    return { isOnline: false, timeAgoText: `${days}d ago`, minutesAgo: totalMinutes };
+  };
+
+  const usersWithActivity = useMemo(
+    () => users.map((u) => ({ ...u, activity: getMemberActivity(u) })),
+    [users, nowTime, currentUser]
+  );
+
+  const onlineCount = useMemo(
+    () => usersWithActivity.filter((u) => u.activity.isOnline).length,
+    [usersWithActivity]
+  );
+
+  // Handlers
   const handleSyncAllBalances = async () => {
     soundManager.playPop();
     setIsSyncingAllBalances(true);
     try {
-      const token = localStorage.getItem('chibi_session_token') || '';
-      const res = await fetch('/api/admin/sync-balance', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-      });
-      const { ok, data } = await parseApiResponse(res);
-      if (ok && data?.success) {
-        soundManager.playSuccessChime();
-        if (data.providers && Array.isArray(data.providers)) {
+      if (onSyncAllBalances) {
+        const result = await onSyncAllBalances();
+        if (result.success && result.providers) {
+          soundManager.playSuccessChime();
           const newBalances: Record<string, string> = {};
-          data.providers.forEach((p: any) => {
-            newBalances[p.id] = `Balance: ${p.currency || 'USD'} ${p.balance}`;
+          result.providers.forEach((p) => {
+            newBalances[p.id] = `${p.currency || 'USD'} ${p.balance}`;
           });
           setProviderBalances((prev) => ({ ...prev, ...newBalances }));
+        } else {
+          soundManager.playError();
+          if (result.error) {
+            setSyncStatusBanner({ type: 'error', message: result.error });
+          }
         }
-        if (onSyncProvider && providers.length > 0) {
-          await onSyncProvider(providers[0].id);
-        }
-      } else {
-        soundManager.playError();
       }
-    } catch (err) {
-      soundManager.playError();
     } finally {
       setIsSyncingAllBalances(false);
     }
@@ -323,10 +485,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleSaveAndSync = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!provUrl || !provKey) {
+    if (!provUrl.trim() || !provKey.trim()) {
       setSyncStatusBanner({
         type: 'error',
-        message: 'Please enter both the SMM API URL Endpoint and the API Secret Key.',
+        message: 'Enter both the SMM API URL Endpoint and the API Secret Key.',
       });
       return;
     }
@@ -338,18 +500,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       if (onSaveAndSyncProvider) {
         const result = await onSaveAndSyncProvider({
           providerId: selectedProviderId || undefined,
-          name: provName || 'SMM Provider',
-          apiUrl: provUrl,
-          apiKey: provKey,
-          marginPercent: provMargin,
+          name: provName.trim() || 'SMM Provider',
+          apiUrl: provUrl.trim(),
+          apiKey: provKey.trim(),
+          marginPercent: Number(provMargin) || 0,
           replaceExistingServices: replaceExisting,
         });
-
         if (result.success) {
           soundManager.playSuccessChime();
           setSyncStatusBanner({
             type: 'success',
-            message: `Successfully connected & synced ${result.syncedCount || 0} real services from provider!`,
+            message: `Connected & synced ${result.syncedCount || 0} real services.`,
             balance: result.balance,
             currency: result.currency,
             count: result.syncedCount,
@@ -358,7 +519,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           soundManager.playError();
           setSyncStatusBanner({
             type: 'error',
-            message: result.error || 'Failed to sync with SMM provider API. Check URL and Key.',
+            message: result.error || 'Failed to sync with provider API. Verify URL and Key.',
           });
         }
       }
@@ -366,97 +527,80 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       soundManager.playError();
       setSyncStatusBanner({
         type: 'error',
-        message: err.message || 'Connection error. Check your API URL and credentials.',
+        message: err?.message || 'Connection error checking provider API.',
       });
     } finally {
       setIsSavingAndSyncing(false);
     }
   };
 
-  const handleSaveCurrentUrl = async () => {
-    if (!provUrl || !onAddSavedUrl) return;
+  const handleTestCurrentConnection = async () => {
+    if (!provUrl.trim() || !provKey.trim()) {
+      setSyncStatusBanner({
+        type: 'error',
+        message: 'Enter both API URL and API Key before testing connection.',
+      });
+      return;
+    }
     soundManager.playPop();
-    const ok = await onAddSavedUrl(provUrl, savedUrlNameInput || provName || 'SMM API Endpoint', provKey);
-    if (ok) {
-      soundManager.playSuccessChime();
-      setSavedUrlNameInput('');
+    setIsTestingConn(true);
+    setSyncStatusBanner(null);
+    try {
+      if (onTestProvider) {
+        const res = await onTestProvider({
+          apiUrl: provUrl.trim(),
+          apiKey: provKey.trim(),
+        });
+        if (res.success) {
+          soundManager.playSuccessChime();
+          setSyncStatusBanner({
+            type: 'success',
+            message: res.message || 'API credentials verified.',
+            balance: res.balance,
+            currency: res.currency,
+          });
+        } else {
+          soundManager.playError();
+          setSyncStatusBanner({
+            type: 'error',
+            message: res.error || 'API verification failed.',
+          });
+        }
+      }
+    } finally {
+      setIsTestingConn(false);
     }
   };
 
-  const handleSelectSavedUrl = (endpoint: SavedApiEndpoint) => {
-    soundManager.playPop();
-    const urlToSet = endpoint.apiUrl || endpoint.url || '';
-    setProvUrl(urlToSet);
-    if (endpoint.name && !provName) setProvName(endpoint.name);
-    if (endpoint.apiKey || endpoint.key) setProvKey(endpoint.apiKey || endpoint.key || '');
-  };
-
-  // Broadcast state
-  const [notifTitle, setNotifTitle] = useState('');
-  const [notifMsg, setNotifMsg] = useState('');
-  const [notifBadge, setNotifBadge] = useState('PROMO');
-
-  const handleAdjustBalance = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedUserId) return;
-    const numAmount = Math.abs(Number(adjustAmountInput) || 0);
-    if (numAmount <= 0) return;
-    const finalAmount = balanceAction === 'add' ? numAmount : -numAmount;
-    soundManager.playPop();
-    const ok = await onAdjustBalance(selectedUserId, finalAmount);
-    if (ok) {
-      soundManager.playSuccessChime();
-    }
-  };
-
-  const handleCreateProvider = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!provName || !provUrl || !provKey) return;
-    soundManager.playPop();
-    const ok = await onAddProvider(provName, provUrl, provKey, provMargin);
-    if (ok) {
-      soundManager.playSuccessChime();
-      setProvName('');
-      setProvUrl('');
-      setProvKey('');
-    }
-  };
-
-  const [testingId, setTestingId] = useState<string | null>(null);
-  const [providerBalances, setProviderBalances] = useState<Record<string, string>>({});
-
-  const handleTestProvider = async (provId: string, apiUrl: string, apiKey: string) => {
+  const handleTestProviderRow = async (provId: string, apiUrl: string, apiKey: string) => {
     soundManager.playPop();
     setTestingId(provId);
     try {
-      const token = localStorage.getItem('chibi_session_token') || '';
-      const res = await fetch('/api/admin/providers/test', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ providerId: provId, apiUrl, apiKey }),
-      });
-      const { ok, data } = await parseApiResponse(res);
-      if (ok && data?.success) {
-        soundManager.playSuccessChime();
-        setProviderBalances((prev) => ({
-          ...prev,
-          [provId]: `Balance: ₱${data.balance} (${data.currency || 'Active'})`,
-        }));
-        if (onBroadcastNotif) {
-          onBroadcastNotif('Provider Connected', data.message, 'info', 'SYSTEM');
+      if (onTestProvider) {
+        const res = await onTestProvider({ providerId: provId, apiUrl, apiKey });
+        if (res.success) {
+          soundManager.playSuccessChime();
+          setProviderBalances((prev) => ({
+            ...prev,
+            [provId]: `${res.currency || 'USD'} ${res.balance}`,
+          }));
+          setSyncStatusBanner({
+            type: 'success',
+            message: res.message || 'Provider balance checked.',
+            balance: res.balance,
+            currency: res.currency,
+          });
+        } else {
+          soundManager.playError();
+          setSyncStatusBanner({ type: 'error', message: res.error || 'Provider check failed.' });
         }
       }
-    } catch (err) {
-      soundManager.playError();
     } finally {
       setTestingId(null);
     }
   };
 
-  const handleSyncProvider = async (provId: string) => {
+  const handleSyncProviderRow = async (provId: string) => {
     soundManager.playPop();
     setSyncingId(provId);
     try {
@@ -467,11 +611,33 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
+  const handleSaveCurrentUrl = async () => {
+    if (!provUrl.trim() || !onAddSavedUrl) return;
+    soundManager.playPop();
+    const ok = await onAddSavedUrl(
+      provUrl.trim(),
+      savedUrlNameInput.trim() || provName.trim() || 'SMM API Endpoint',
+      provKey.trim()
+    );
+    if (ok) {
+      soundManager.playSuccessChime();
+      setSavedUrlNameInput('');
+    }
+  };
+
+  const handleSelectSavedUrl = (endpoint: SavedApiEndpoint) => {
+    soundManager.playPop();
+    const urlToSet = endpoint.apiUrl || endpoint.url || '';
+    setProvUrl(urlToSet);
+    if (endpoint.name) setProvName(endpoint.name);
+    if (endpoint.apiKey || endpoint.key) setProvKey(endpoint.apiKey || endpoint.key || '');
+  };
+
   const handleBroadcast = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!notifTitle || !notifMsg) return;
+    if (!notifTitle.trim() || !notifMsg.trim()) return;
     soundManager.playPop();
-    const ok = await onBroadcastNotif(notifTitle, notifMsg, 'promo', notifBadge);
+    const ok = await onBroadcastNotif(notifTitle.trim(), notifMsg.trim(), notifCategory, notifBadge.trim());
     if (ok) {
       soundManager.playSuccessChime();
       setNotifTitle('');
@@ -481,198 +647,304 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleCreateService = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!servName || !servRate) return;
+    if (!servName.trim() || !servRate) return;
     soundManager.playPop();
     const ok = await onAddService({
-      name: servName,
-      category: servCat,
-      platform: servPlatform as any,
-      ratePer1000: servRate,
-      min: 100,
-      max: 50000,
-      description: 'Custom service added by Admin.',
+      name: servName.trim(),
+      category: servCat.trim() || 'General',
+      platform: servPlatform,
+      ratePer1000: Number(servRate),
+      min: Number(servMin) || 100,
+      max: Number(servMax) || 50000,
+      description: servDesc.trim() || 'Custom service configured by Super Admin.',
     });
     if (ok) {
       soundManager.playSuccessChime();
       setServName('');
+      setServRate('');
+      setServDesc('');
     }
   };
 
+  const startEditService = (s: SMMService) => {
+    soundManager.playPop();
+    setEditingServiceId(s.id);
+    setEditServiceDraft({
+      name: s.name,
+      category: s.category,
+      platform: s.platform,
+      ratePer1000: String(s.ratePer1000),
+      min: String(s.min),
+      max: String(s.max),
+      isActive: s.isActive,
+    });
+  };
+
+  const saveEditService = async (serviceId: number) => {
+    if (!onUpdateService || !editServiceDraft) return;
+    setIsSavingServiceEdit(true);
+    soundManager.playPop();
+    const ok = await onUpdateService(serviceId, {
+      name: editServiceDraft.name.trim(),
+      category: editServiceDraft.category.trim(),
+      platform: editServiceDraft.platform,
+      ratePer1000: Number(editServiceDraft.ratePer1000),
+      min: Number(editServiceDraft.min),
+      max: Number(editServiceDraft.max),
+      isActive: editServiceDraft.isActive,
+    });
+    setIsSavingServiceEdit(false);
+    if (ok) {
+      soundManager.playSuccessChime();
+      setEditingServiceId(null);
+      setEditServiceDraft(null);
+    }
+  };
+
+  const navTabs: {
+    id: AdminTabId;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+    superOnly?: boolean;
+  }[] = [
+    { id: 'deposits', label: 'Deposits', icon: Wallet, badge: pendingDepositsCount },
+    { id: 'orders', label: 'Orders', icon: Activity, badge: activeOrdersCount },
+    { id: 'users', label: 'Users', icon: Users },
+    { id: 'services', label: 'Services', icon: Layers, superOnly: true },
+    { id: 'providers', label: 'API Providers', icon: LinkIcon, superOnly: true },
+    { id: 'site_config', label: 'Settings', icon: Settings, superOnly: true },
+    { id: 'admin_discount', label: 'Discounts', icon: Percent },
+    { id: 'analytics', label: 'Analytics', icon: BarChart3 },
+    { id: 'broadcast', label: 'Broadcast', icon: Send },
+    { id: 'logs', label: 'Logs', icon: Lock },
+  ];
+
+  const visibleTabs = navTabs.filter((t) => !t.superOnly || isSuperAdmin);
+
+  const pendingDepositSum = useMemo(
+    () => deposits.filter((d) => d.status === 'Pending').reduce((s, d) => s + (d.amount || 0), 0),
+    [deposits]
+  );
+
   return (
-    <div className="space-y-6">
-      {/* Admin Banner */}
-      <div className="relative overflow-hidden bg-gradient-to-br from-slate-900 via-purple-950 to-slate-900 border border-purple-500/40 rounded-3xl p-6 shadow-2xl">
-        <div className="flex flex-col lg:flex-row items-center justify-between gap-4">
+    <div className="space-y-5">
+      {/* Control Panel Header */}
+      <div className="bg-slate-900/90 border border-purple-500/35 rounded-3xl p-5 sm:p-6 shadow-2xl">
+        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5">
           <div className="flex items-center gap-4">
-            <ChibiAvatar type="mecha" size="hero" animated />
-            <div>
-              <div className="inline-flex items-center gap-2 bg-amber-500/20 text-amber-300 border border-amber-500/40 px-3 py-1 rounded-full text-xs font-bold mb-2">
-                <Shield className="w-3.5 h-3.5 text-amber-400" />
-                <span>SUPER ADMIN CONTROL PANEL</span>
+            <ChibiAvatar type={isSuperAdmin ? 'mecha' : 'sakura'} size="hero" animated />
+            <div className="space-y-1">
+              <div
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-[11px] font-black uppercase tracking-wider border ${
+                  isSuperAdmin
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                    : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
+                }`}
+              >
+                <Shield className="w-3.5 h-3.5" />
+                <span>{isSuperAdmin ? 'Super Admin Control Panel' : 'Staff Admin Control Panel'}</span>
               </div>
-              <h1 className="text-2xl sm:text-3xl font-black text-white">
-                ChibiBoost Administration & Activity Logging
+              <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">
+                {isSuperAdmin
+                  ? 'Platform Governance, Providers & Operations'
+                  : 'Deposit Verification, Orders & Member Operations'}
               </h1>
-              <p className="text-xs text-slate-300 mt-1 max-w-xl">
-                Configure SMM API Providers, fetch external services, set price margins, manage user balances, and review security audit logs.
+              <p className="text-xs text-slate-400 max-w-2xl">
+                {isSuperAdmin
+                  ? `Signed in as @${currentUser?.username}. Full control over providers, catalog pricing, staff admins, wallets, and system settings.`
+                  : `Signed in as @${currentUser?.username} (Staff). Manage member deposits, orders, member balances, broadcasts, and audit logs.`}
               </p>
             </div>
           </div>
 
-          {/* SMM Provider Balance Indicator Widget */}
-          <div className="bg-slate-950/80 border border-purple-500/30 p-4 rounded-2xl flex flex-col gap-2 min-w-[240px] max-w-full shadow-lg backdrop-blur-md self-stretch lg:self-auto">
-            <div className="text-[10px] font-black tracking-widest text-pink-400 uppercase flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                <span>PROVIDER LIVE BALANCE</span>
-              </div>
+          {/* Provider Balance Widget */}
+          <div className="bg-slate-950/85 border border-slate-800 p-4 rounded-2xl w-full lg:w-72 shrink-0 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              <span>Provider Balance</span>
               <button
                 type="button"
                 onClick={handleSyncAllBalances}
-                disabled={isSyncingAllBalances}
-                title="Sync all provider balances"
-                className="p-1 hover:bg-slate-800 rounded-lg text-slate-400 hover:text-white transition cursor-pointer disabled:opacity-50"
+                disabled={isSyncingAllBalances || providers.length === 0}
+                title="Refresh all provider balances"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[10px] font-bold cursor-pointer disabled:opacity-45"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingAllBalances ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`w-3 h-3 ${isSyncingAllBalances ? 'animate-spin' : ''}`} />
+                <span>Sync</span>
               </button>
             </div>
             {providers && providers.length > 0 ? (
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 {providers.map((p) => {
-                  const displayBal = providerBalances[p.id] || (p.cachedBalance ? `Balance: ${p.currency || 'USD'} ${p.cachedBalance}` : null);
+                  const displayBal =
+                    providerBalances[p.id] ||
+                    (p.cachedBalance ? `${p.currency || 'USD'} ${p.cachedBalance}` : 'Not synced');
                   return (
-                    <div key={p.id} className="flex items-center justify-between gap-4 border-b border-slate-800/60 pb-1.5 last:border-0 last:pb-0">
-                      <div className="flex flex-col min-w-0">
-                        <span className="text-[11px] font-bold text-slate-200 truncate">{p.name}</span>
-                        <span className="text-[9px] text-slate-500 font-mono truncate">{p.apiUrl.replace('https://', '').replace('http://', '').split('/')[0]}</span>
+                    <div
+                      key={p.id}
+                      className="flex items-center justify-between gap-3 border-b border-slate-800/70 pb-1.5 last:border-0 last:pb-0"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-200 truncate">{p.name}</div>
+                        <div className="text-[10px] text-slate-500 font-mono truncate">
+                          {p.apiUrl.replace(/^https?:\/\//, '').split('/')[0]}
+                        </div>
                       </div>
-                      <div className="text-right shrink-0">
-                        <span className="text-xs font-black text-emerald-400 font-mono block">
-                          {displayBal ? displayBal.replace('Balance: ', '') : 'Click Sync'}
-                        </span>
-                      </div>
+                      <span className="text-xs font-black text-emerald-400 font-mono tabular-nums shrink-0">
+                        {displayBal}
+                      </span>
                     </div>
                   );
                 })}
               </div>
             ) : (
-              <p className="text-[10px] text-slate-400 text-center py-2">No SMM Providers linked.</p>
+              <div className="text-xs text-slate-500 py-1">No active API providers linked.</div>
             )}
           </div>
         </div>
+
+        {/* Compact Summary Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-5 pt-4 border-t border-slate-800/80">
+          <button
+            type="button"
+            onClick={() => {
+              soundManager.playPop();
+              setActiveAdminTab('deposits');
+              setDepositFilter('Pending');
+            }}
+            className={`text-left p-3.5 rounded-2xl border transition cursor-pointer ${
+              pendingDepositsCount > 0
+                ? 'bg-amber-500/10 border-amber-500/40 hover:bg-amber-500/15'
+                : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+            }`}
+          >
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Pending Deposits
+            </div>
+            <div className="flex items-baseline justify-between gap-2 mt-1 tabular-nums">
+              <span className={`text-lg font-black ${pendingDepositsCount > 0 ? 'text-amber-300' : 'text-white'}`}>
+                {pendingDepositsCount}
+              </span>
+              <span className="text-xs font-mono font-bold text-amber-400">
+                ₱{pendingDepositSum.toFixed(2)}
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundManager.playPop();
+              setActiveAdminTab('orders');
+              setOrderStatusFilter('active');
+            }}
+            className="text-left p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800 hover:border-slate-700 transition cursor-pointer"
+          >
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Active Orders
+            </div>
+            <div className="flex items-baseline justify-between gap-2 mt-1 tabular-nums">
+              <span className="text-lg font-black text-cyan-300">{activeOrdersCount}</span>
+              <span className="text-xs font-mono text-slate-400">{orders.length} total</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundManager.playPop();
+              setActiveAdminTab('users');
+            }}
+            className="text-left p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800 hover:border-slate-700 transition cursor-pointer"
+          >
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Members Online
+            </div>
+            <div className="flex items-baseline justify-between gap-2 mt-1 tabular-nums">
+              <span className="text-lg font-black text-emerald-400">{onlineCount}</span>
+              <span className="text-xs font-mono text-slate-400">{users.length} total</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundManager.playPop();
+              setActiveAdminTab(isSuperAdmin ? 'services' : 'analytics');
+            }}
+            className="text-left p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800 hover:border-slate-700 transition cursor-pointer"
+          >
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Catalog Services
+            </div>
+            <div className="flex items-baseline justify-between gap-2 mt-1 tabular-nums">
+              <span className="text-lg font-black text-purple-300">
+                {services.filter((s) => s.isActive).length}
+              </span>
+              <span className="text-xs font-mono text-slate-400">{services.length} listed</span>
+            </div>
+          </button>
+        </div>
       </div>
 
-      {/* Pending Deposits Quick Jump Banner */}
-      {activeAdminTab !== 'deposits' && deposits.filter((d) => d.status === 'Pending').length > 0 && (
-        <button
-          type="button"
-          onClick={() => {
-            soundManager.playPop();
-            setActiveAdminTab('deposits');
-            setDepositFilter('Pending');
-            if (onRefreshDeposits) void onRefreshDeposits();
-          }}
-          className="w-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-left transition cursor-pointer shadow-lg"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Wallet className="w-5 h-5 text-amber-300 shrink-0 animate-pulse" />
-            <div className="min-w-0">
-              <div className="text-xs sm:text-sm font-black text-amber-200 truncate">
-                {deposits.filter((d) => d.status === 'Pending').length} Pending Deposit Request(s) Waiting for Approval
-              </div>
-              <div className="text-[11px] text-amber-300/80 truncate">
-                Tap here to verify reference number and credit user balance
-              </div>
-            </div>
-          </div>
-          <span className="shrink-0 bg-amber-500 text-slate-950 font-black text-xs px-3 py-1.5 rounded-xl">
-            Open Deposits
-          </span>
-        </button>
-      )}
-
-      {/* Admin Nav Tabs */}
-      <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-xl">
-        <div className="grid grid-cols-5 md:grid-cols-9 gap-2.5 sm:gap-3 justify-items-center">
-          {[
-            { id: 'site_config', label: 'Settings', icon: Settings, emoji: '⚙️' },
-            {
-              id: 'deposits',
-              label: 'Deposits',
-              icon: Wallet,
-              emoji: '💳',
-              badge: deposits.filter((d) => d.status === 'Pending').length,
-            },
-            { id: 'analytics', label: 'Analytics', icon: BarChart3, emoji: '📊' },
-            { id: 'services', label: 'Services', icon: Layers, emoji: '🛍️' },
-            { id: 'users', label: 'Users', icon: Users, emoji: '👥' },
-            { id: 'orders', label: 'Orders', icon: Activity, emoji: '📦' },
-            { id: 'logs', label: 'Logs', icon: Lock, emoji: '📜' },
-            { id: 'broadcast', label: 'Broadcast', icon: Send, emoji: '📢' },
-            { id: 'admin_discount', label: 'Discounts', icon: Percent, emoji: '🏷️' },
-          ].map((tab) => {
+      {/* Horizontal Control Tab Strip */}
+      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-2 shadow-xl">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {visibleTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeAdminTab === tab.id;
             return (
               <button
                 key={tab.id}
+                type="button"
                 onClick={() => {
                   soundManager.playPop();
-                  setActiveAdminTab(tab.id as any);
+                  setConfirmActionKey(null);
+                  setActiveAdminTab(tab.id);
                   if (tab.id === 'deposits' && onRefreshDeposits) {
                     void onRefreshDeposits();
                   }
                 }}
-                className="flex flex-col items-center gap-1.5 focus:outline-none cursor-pointer group relative"
+                className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                  isActive
+                    ? 'bg-gradient-to-r from-purple-600 to-pink-600 text-white shadow-lg shadow-pink-500/20'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800/80'
+                }`}
               >
-                <div
-                  className={`w-11 h-11 sm:w-13 sm:h-13 rounded-full flex flex-col items-center justify-center border-2 transition-all relative ${
-                    isActive
-                      ? 'bg-gradient-to-br from-purple-600 via-pink-500 to-pink-600 text-white border-pink-400 shadow-lg shadow-pink-500/30 scale-105'
-                      : 'bg-slate-850/80 border-slate-800 text-slate-300 hover:border-slate-500 hover:bg-slate-700 group-hover:scale-105'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
-                  <span className="absolute -bottom-1 -right-1 text-[10px] sm:text-xs bg-slate-950 px-1 py-0.5 rounded-full border border-slate-800">
-                    {tab.emoji}
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{tab.label}</span>
+                {typeof tab.badge === 'number' && tab.badge > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-black font-mono tabular-nums ${
+                      isActive ? 'bg-slate-950/60 text-white' : 'bg-amber-500/20 text-amber-300'
+                    }`}
+                  >
+                    {tab.badge}
                   </span>
-                  {Boolean(tab.badge && tab.badge > 0) && (
-                    <span className="absolute -top-1 -right-1 bg-amber-500 text-slate-950 text-[10px] font-black w-5 h-5 rounded-full flex items-center justify-center border-2 border-slate-900 animate-pulse shadow-md">
-                      {tab.badge}
-                    </span>
-                  )}
-                </div>
-                <span
-                  className={`text-[10px] sm:text-xs font-black tracking-tight text-center truncate w-full transition ${
-                    isActive ? 'text-pink-400 font-black' : 'text-slate-400 group-hover:text-slate-200'
-                  }`}
-                >
-                  {tab.label}
-                </span>
+                )}
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* CASH-IN DEPOSITS APPROVAL VIEW */}
+      {/* ==========================================
+          TAB 1: DEPOSITS QUEUE & DIRECT CREDIT
+         ========================================== */}
       {activeAdminTab === 'deposits' && (
-        <div className="bg-slate-900/90 border border-emerald-500/30 rounded-3xl p-5 sm:p-6 space-y-5 shadow-2xl relative overflow-hidden">
+        <div className="bg-slate-900/90 border border-emerald-500/30 rounded-3xl p-5 sm:p-6 space-y-5 shadow-2xl">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
             <div>
-              <div className="flex items-center gap-2">
-                <Wallet className="w-5 h-5 text-emerald-400" />
-                <h3 className="font-black text-emerald-300 text-lg uppercase tracking-wider">
-                  Cash-In Verification & Deposit Approval Queue
-                </h3>
-              </div>
-              <p className="text-xs text-slate-400 mt-1">
-                Review submitted GCash/Maya Reference Numbers. Click Approve to credit the user balance immediately.
+              <h3 className="font-black text-emerald-300 text-base uppercase tracking-wider flex items-center gap-2">
+                <Wallet className="w-4 h-4 text-emerald-400" />
+                <span>Cash-In Verification Queue</span>
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Verify GCash or Maya Reference Numbers before approving credit to member wallets.
               </p>
             </div>
 
-            {/* Filter Pills & Stats */}
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap">
               {(['Pending', 'all', 'Completed', 'Rejected'] as const).map((filterKey) => {
                 const count =
                   filterKey === 'all'
@@ -686,18 +958,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       soundManager.playPop();
                       setDepositFilter(filterKey);
                     }}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
                       depositFilter === filterKey
                         ? filterKey === 'Pending'
-                          ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-md font-black'
-                          : 'bg-emerald-500 text-white border-emerald-400 shadow-md font-black'
+                          ? 'bg-amber-500 text-slate-950 border-amber-400 font-black'
+                          : 'bg-emerald-500 text-slate-950 border-emerald-400 font-black'
                         : 'bg-slate-950/80 border-slate-800 text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     <span className="capitalize">{filterKey}</span>
-                    <span className="bg-slate-900/60 px-1.5 py-0.5 rounded-md text-[10px] font-mono">
-                      {count}
-                    </span>
+                    <span className="font-mono text-[10px] opacity-80 tabular-nums">({count})</span>
                   </button>
                 );
               })}
@@ -720,34 +990,45 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           </div>
 
-          {/* Direct Username Verification & Any-Amount Credit */}
           {onDirectCreditDeposit && (() => {
             const cleanTarget = directUsername.trim().toLowerCase();
             const matchedUser = cleanTarget
               ? users.find((u) => u.username.toLowerCase() === cleanTarget)
               : undefined;
             const parsedDirectAmount = parseFloat(directAmount) || 0;
+            const targetIsProtectedAdmin = Boolean(
+              matchedUser &&
+                !isSuperAdmin &&
+                (matchedUser.role === 'admin' ||
+                  ['admin', 'owner', 'anon'].includes(matchedUser.username.toLowerCase()))
+            );
 
             return (
-              <div className="bg-slate-950/85 border border-purple-500/35 rounded-2xl p-4 space-y-3">
+              <div className="bg-slate-950/85 border border-purple-500/30 rounded-2xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h4 className="text-xs font-black text-purple-300 uppercase tracking-wider flex items-center gap-1.5">
                       <UserCheck className="w-4 h-4 text-emerald-400" />
-                      <span>Verify Username & Credit Balance (Any Amount)</span>
+                      <span>Direct Verify & Credit</span>
                     </h4>
                     <p className="text-[11px] text-slate-400 mt-0.5">
-                      Ilagay ang username at exact amount para ma-verify, ma-approve, at malagyan agad ng balance ang user.
+                      Credit a verified off-queue cash-in directly by username and amount.
                     </p>
                   </div>
                   {cleanTarget && (
                     matchedUser ? (
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-1 rounded-xl">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>Verified @{matchedUser.username} · Bal: ₱{(matchedUser.balance || 0).toFixed(2)}</span>
-                      </span>
+                      targetIsProtectedAdmin ? (
+                        <span className="text-[11px] font-bold text-rose-300 bg-rose-500/15 border border-rose-500/35 px-2.5 py-1 rounded-lg">
+                          Staff cannot credit admin accounts
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-1 rounded-lg tabular-nums">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>@{matchedUser.username} · Bal: ₱{(matchedUser.balance || 0).toFixed(2)}</span>
+                        </span>
+                      )
                     ) : (
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-rose-300 bg-rose-500/15 border border-rose-500/35 px-2.5 py-1 rounded-xl">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-rose-300 bg-rose-500/15 border border-rose-500/35 px-2.5 py-1 rounded-lg">
                         <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
                         <span>Username not found</span>
                       </span>
@@ -772,14 +1053,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     <input
                       type="text"
                       inputMode="decimal"
-                      placeholder="Any amount (e.g. 25.50)"
+                      placeholder="Amount (e.g. 250)"
                       value={directAmount}
                       onChange={(e) => {
                         if (/^\d*\.?\d{0,2}$/.test(e.target.value)) {
                           setDirectAmount(e.target.value);
                         }
                       }}
-                      className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-7 pr-3 py-2 text-xs text-emerald-300 font-mono font-bold focus:outline-none focus:border-emerald-500"
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-7 pr-3 py-2 text-xs text-emerald-300 font-mono font-bold tabular-nums focus:outline-none focus:border-emerald-500"
                     />
                   </div>
 
@@ -813,9 +1094,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                   <button
                     type="button"
-                    disabled={isDirectCrediting || !matchedUser || parsedDirectAmount <= 0}
+                    disabled={isDirectCrediting || !matchedUser || targetIsProtectedAdmin || parsedDirectAmount <= 0}
                     onClick={async () => {
-                      if (!matchedUser || parsedDirectAmount <= 0) return;
+                      if (!matchedUser || targetIsProtectedAdmin || parsedDirectAmount <= 0) return;
                       setIsDirectCrediting(true);
                       soundManager.playPop();
                       const ok = await onDirectCreditDeposit({
@@ -841,7 +1122,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             );
           })()}
 
-          {/* Search Box */}
           <div className="relative">
             <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
@@ -853,19 +1133,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             />
           </div>
 
-          {/* Deposits List */}
           {(() => {
             const filteredDeposits = deposits
               .filter((d) => {
                 if (depositFilter !== 'all' && d.status !== depositFilter) return false;
                 if (depositSearch.trim()) {
                   const s = depositSearch.toLowerCase();
-                  const matchRef = d.referenceNo?.toLowerCase().includes(s);
-                  const matchUsername = (d.username || '').toLowerCase().includes(s);
-                  const matchSubmittedBy = (d.submittedBy || '').toLowerCase().includes(s);
-                  const matchUser = (d.userId || '').toLowerCase().includes(s);
-                  const matchId = (d.id || '').toLowerCase().includes(s);
-                  return matchRef || matchUsername || matchSubmittedBy || matchUser || matchId;
+                  return (
+                    d.referenceNo?.toLowerCase().includes(s) ||
+                    (d.username || '').toLowerCase().includes(s) ||
+                    (d.submittedBy || '').toLowerCase().includes(s) ||
+                    (d.userId || '').toLowerCase().includes(s) ||
+                    (d.id || '').toLowerCase().includes(s)
+                  );
                 }
                 return true;
               })
@@ -873,12 +1153,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
             if (filteredDeposits.length === 0) {
               return (
-                <div className="text-center py-12 bg-slate-950/40 rounded-2xl border border-slate-800/60 space-y-2">
-                  <Clock className="w-8 h-8 text-slate-600 mx-auto" />
-                  <p className="text-sm font-bold text-slate-400">No deposit requests found in this view.</p>
-                  <p className="text-xs text-slate-500">
-                    When customers submit Reference Numbers on the Add Funds page, they will appear here for verification.
-                  </p>
+                <div className="text-center py-10 bg-slate-950/40 rounded-2xl border border-slate-800/60 space-y-1.5">
+                  <Clock className="w-7 h-7 text-slate-600 mx-auto" />
+                  <p className="text-sm font-bold text-slate-400">No deposits in this filter.</p>
                 </div>
               );
             }
@@ -894,82 +1171,77 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     editedAmtStr !== undefined && editedAmtStr !== ''
                       ? parseFloat(editedAmtStr)
                       : undefined;
+                  const rejectConfirmKey = `reject_dep_${dep.id}`;
+                  const targetIsProtectedAdmin = Boolean(
+                    userObj &&
+                      !isSuperAdmin &&
+                      (userObj.role === 'admin' || ['admin', 'owner', 'anon'].includes(userObj.username.toLowerCase()))
+                  );
 
                   return (
                     <div
                       key={dep.id}
                       className={`p-4 rounded-2xl border transition ${
                         isPending
-                          ? 'bg-slate-950 border-amber-500/40 shadow-lg shadow-amber-500/5'
+                          ? 'bg-slate-950 border-amber-500/40'
                           : dep.status === 'Completed'
                           ? 'bg-slate-950/70 border-emerald-500/20'
-                          : 'bg-slate-950/50 border-rose-500/20 opacity-75'
+                          : 'bg-slate-950/50 border-rose-500/20 opacity-80'
                       }`}
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                        <div className="flex items-start gap-3">
-                          <div className="shrink-0 mt-0.5">
-                            {isPending ? (
-                              <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
-                                <Clock className="w-5 h-5 animate-pulse" />
-                              </div>
-                            ) : dep.status === 'Completed' ? (
-                              <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
-                                <CheckCircle2 className="w-5 h-5" />
-                              </div>
-                            ) : (
-                              <div className="w-9 h-9 rounded-xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-rose-400">
-                                <XCircle className="w-5 h-5" />
-                              </div>
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs text-slate-400 font-bold">Ref No:</span>
+                            <span className="text-sm font-mono font-black text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/30 tabular-nums">
+                              {dep.referenceNo || 'N/A'}
+                            </span>
+                            {dep.referenceNo && (
+                              <button
+                                type="button"
+                                onClick={() => copyText(dep.referenceNo, `dep_${dep.id}`)}
+                                className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                                title="Copy Reference Number"
+                              >
+                                {copiedId === `dep_${dep.id}` ? (
+                                  <Check className="w-3 h-3 text-emerald-400" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                              </button>
                             )}
+                            <span
+                              className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-lg border ${
+                                isPending
+                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                  : dep.status === 'Completed'
+                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                  : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                              }`}
+                            >
+                              {dep.status}
+                            </span>
                           </div>
 
-                          <div className="space-y-1 min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-xs font-bold text-slate-400">Ref No:</span>
-                              <span className="text-sm font-mono font-black text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/30">
-                                {dep.referenceNo || 'N/A'}
-                              </span>
-                              <span
-                                className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full border ${
-                                  isPending
-                                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 animate-pulse'
-                                    : dep.status === 'Completed'
-                                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                                    : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                                }`}
-                              >
-                                {dep.status}
-                              </span>
-                            </div>
-
-                            <div className="flex items-center gap-3 text-xs text-slate-400 flex-wrap">
-                              <span>
-                                Target: <strong className="text-purple-300">@{username}</strong>
-                                {userObj && (
-                                  <span className="text-[10px] text-emerald-400 font-mono ml-1.5">
-                                    (Bal: ₱{(userObj.balance || 0).toFixed(2)})
-                                  </span>
-                                )}
-                              </span>
-                              {dep.submittedBy && dep.submittedBy.toLowerCase() !== username.toLowerCase() && (
-                                <>
-                                  <span>•</span>
-                                  <span>By: <strong className="text-slate-300">@{dep.submittedBy}</strong></span>
-                                </>
+                          <div className="flex items-center gap-2.5 text-xs text-slate-400 flex-wrap tabular-nums">
+                            <span>
+                              Target: <strong className="text-purple-300">@{username}</strong>
+                              {userObj && (
+                                <span className="text-[11px] text-emerald-400 font-mono ml-1.5">
+                                  (Bal: ₱{(userObj.balance || 0).toFixed(2)})
+                                </span>
                               )}
-                              <span>•</span>
-                              <span>Method: <strong className="text-slate-200 uppercase">{dep.method}</strong></span>
-                              <span>•</span>
-                              <span className="font-mono text-[11px]">
-                                {new Date(dep.createdAt).toLocaleString()}
-                              </span>
-                            </div>
+                            </span>
+                            <span>•</span>
+                            <span className="uppercase font-bold text-slate-200">{dep.method}</span>
+                            <span>•</span>
+                            <span className="font-mono text-[11px]">
+                              {new Date(dep.createdAt).toLocaleString()}
+                            </span>
                           </div>
                         </div>
 
-                        {/* Amount & Actions */}
-                        <div className="flex flex-wrap items-center gap-3 justify-between sm:justify-end border-t sm:border-t-0 pt-2 sm:pt-0 border-slate-800">
+                        <div className="flex flex-wrap items-center gap-3 justify-between sm:justify-end border-t sm:border-t-0 pt-2.5 sm:pt-0 border-slate-800">
                           {isPending ? (
                             <div className="text-left sm:text-right shrink-0">
                               <span className="text-[10px] text-slate-400 uppercase font-bold block mb-0.5">
@@ -987,11 +1259,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                     }));
                                   }
                                 }}
-                                className="w-28 bg-slate-900 border border-emerald-500/40 rounded-xl px-2.5 py-1 text-right text-sm font-black text-emerald-400 font-mono focus:outline-none focus:border-emerald-400"
+                                className="w-28 bg-slate-900 border border-emerald-500/40 rounded-xl px-2.5 py-1 text-right text-sm font-black text-emerald-400 font-mono tabular-nums focus:outline-none focus:border-emerald-400"
                               />
                             </div>
                           ) : (
-                            <div className="text-right shrink-0">
+                            <div className="text-right shrink-0 tabular-nums">
                               <span className="text-[10px] text-slate-400 uppercase font-bold block">Amount</span>
                               <span className="text-lg font-black text-emerald-400 font-mono">
                                 ₱{dep.amount.toFixed(2)}
@@ -1000,43 +1272,70 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           )}
 
                           {isPending && (
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                disabled={
-                                  approvingDepositId === dep.id ||
-                                  rejectingDepositId === dep.id ||
-                                  (resolvedApproveAmt !== undefined && (isNaN(resolvedApproveAmt) || resolvedApproveAmt <= 0))
-                                }
-                                onClick={async () => {
-                                  if (!onApproveDeposit) return;
-                                  setApprovingDepositId(dep.id);
-                                  soundManager.playPop();
-                                  await onApproveDeposit(dep.id, resolvedApproveAmt);
-                                  setApprovingDepositId(null);
-                                }}
-                                className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs rounded-xl shadow-lg shadow-emerald-500/20 transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                              >
-                                <CheckCircle2 className="w-4 h-4" />
-                                <span>{approvingDepositId === dep.id ? 'Approving...' : 'Approve & Credit'}</span>
-                              </button>
+                            targetIsProtectedAdmin ? (
+                              <span className="text-[11px] font-bold text-amber-300 bg-amber-500/10 border border-amber-500/30 px-2.5 py-1.5 rounded-xl flex items-center gap-1">
+                                <Lock className="w-3 h-3" />
+                                <span>Super Admin Only</span>
+                              </span>
+                            ) : (
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={
+                                    approvingDepositId === dep.id ||
+                                    rejectingDepositId === dep.id ||
+                                    (resolvedApproveAmt !== undefined &&
+                                      (isNaN(resolvedApproveAmt) || resolvedApproveAmt <= 0))
+                                  }
+                                  onClick={async () => {
+                                    if (!onApproveDeposit) return;
+                                    setApprovingDepositId(dep.id);
+                                    soundManager.playPop();
+                                    await onApproveDeposit(dep.id, resolvedApproveAmt);
+                                    setApprovingDepositId(null);
+                                  }}
+                                  className="px-3.5 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs rounded-xl transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                >
+                                  <CheckCircle2 className="w-4 h-4" />
+                                  <span>{approvingDepositId === dep.id ? 'Approving...' : 'Approve'}</span>
+                                </button>
 
-                              <button
-                                type="button"
-                                disabled={approvingDepositId === dep.id || rejectingDepositId === dep.id}
-                                onClick={async () => {
-                                  if (!onRejectDeposit) return;
-                                  setRejectingDepositId(dep.id);
-                                  soundManager.playPop();
-                                  await onRejectDeposit(dep.id);
-                                  setRejectingDepositId(null);
-                                }}
-                                className="px-3 py-2 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 font-bold text-xs rounded-xl transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                              >
-                                <XCircle className="w-3.5 h-3.5" />
-                                <span>{rejectingDepositId === dep.id ? 'Rejecting...' : 'Reject'}</span>
-                              </button>
-                            </div>
+                                {confirmActionKey === rejectConfirmKey ? (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={rejectingDepositId === dep.id}
+                                      onClick={async () => {
+                                        if (!onRejectDeposit) return;
+                                        setRejectingDepositId(dep.id);
+                                        setConfirmActionKey(null);
+                                        await onRejectDeposit(dep.id);
+                                        setRejectingDepositId(null);
+                                      }}
+                                      className="px-2.5 py-2 bg-rose-600 hover:bg-rose-500 text-white font-black text-xs rounded-xl cursor-pointer"
+                                    >
+                                      Confirm Reject
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmActionKey(null)}
+                                      className="px-2 py-2 bg-slate-800 text-slate-300 text-xs rounded-xl cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmActionKey(rejectConfirmKey)}
+                                    className="px-3 py-2 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/40 font-bold text-xs rounded-xl transition flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <XCircle className="w-3.5 h-3.5" />
+                                    <span>Reject</span>
+                                  </button>
+                                )}
+                              </div>
+                            )
                           )}
                         </div>
                       </div>
@@ -1049,1033 +1348,1219 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </div>
       )}
 
-      {/* ADMIN WHOLESALE DISCOUNT ADJUSTMENT GRID (ON TAPPING DISCOUNTS TAB) */}
-      {activeAdminTab === 'admin_discount' && (
-        <div className="bg-slate-900/90 border border-amber-500/30 rounded-3xl p-5 sm:p-6 space-y-5 shadow-2xl relative overflow-hidden">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-amber-400" />
-                <h3 className="font-black text-amber-300 text-base uppercase tracking-wider">
-                  Admin Wholesale Discount Rate
-                </h3>
-              </div>
-              <p className="text-xs text-slate-400 mt-1">
-                {isOwnerOrAnon
-                  ? 'Set custom wholesale discount rates for admin accounts. Discount applies automatically when placing orders.'
-                  : 'View-only access for staff administrators. Rates are automatically applied to your wholesale orders.'}
-              </p>
-            </div>
+      {/* ==========================================
+          TAB 2: ORDERS CONTROL
+         ========================================== */}
+      {activeAdminTab === 'orders' && (() => {
+        const sortedOrders = [...orders].sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+        const filteredOrders = sortedOrders.filter((o) => {
+          if (orderStatusFilter === 'active') {
+            if (!['Pending', 'Processing', 'In Progress'].includes(o.status)) return false;
+          } else if (orderStatusFilter !== 'all' && o.status !== orderStatusFilter) {
+            return false;
+          }
+          if (orderSearch.trim()) {
+            const q = orderSearch.toLowerCase();
+            return (
+              o.id.toLowerCase().includes(q) ||
+              o.username.toLowerCase().includes(q) ||
+              o.serviceName.toLowerCase().includes(q) ||
+              o.link.toLowerCase().includes(q)
+            );
+          }
+          return true;
+        });
+        const shownOrders = filteredOrders.slice(0, visibleOrdersCount);
 
-            <div className="flex items-center gap-2 bg-slate-950 px-3.5 py-2 rounded-2xl border border-slate-800 self-start sm:self-auto">
-              <span className="text-xs text-slate-400 font-bold uppercase tracking-wider">Global Default:</span>
-              <span className="text-sm font-black text-amber-400 font-mono">{siteConfig?.adminDiscountRate || 15}% OFF</span>
-            </div>
-          </div>
-
-          {!isOwnerOrAnon && (
-            <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 flex items-center gap-3">
-              <Lock className="w-5 h-5 text-amber-400 shrink-0" />
+        return (
+          <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-800 pb-4">
               <div>
-                <h4 className="text-xs font-bold text-amber-300">Staff Admin View Mode</h4>
-                <p className="text-[11px] text-slate-300">
-                  You are viewing the active wholesale discount rates. Modification of discount rates is restricted to Super Admin (@anon / @owner).
+                <h3 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-cyan-400" />
+                  <span>Orders Management ({orders.length})</span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Search, filter, sync live provider statuses, or override order fulfillment states.
                 </p>
               </div>
-            </div>
-          )}
-
-          {/* Grid of Admin Accounts */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-1">
-            {users.filter(u => u.role === 'admin' || ['admin', 'anon', 'owner'].includes(u.username.toLowerCase())).map((adm) => {
-              const currentDiscount = adm.customDiscount !== undefined ? adm.customDiscount : (siteConfig?.adminDiscountRate || 15);
-              const selectedVal = adminDiscountInputs[adm.id] !== undefined ? adminDiscountInputs[adm.id] : currentDiscount;
-              const sampleRate = 100;
-              const discountedRate = sampleRate * (1 - (isOwnerOrAnon ? selectedVal : currentDiscount) / 100);
-
-              return (
-                <div key={adm.id} className="bg-slate-950/90 border border-slate-800 rounded-2xl p-4 space-y-3.5 shadow-md hover:border-slate-700 transition">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <ChibiAvatar type={adm.avatarChibi || 'mecha'} size="sm" />
-                      <div>
-                        <div className="font-extrabold text-white text-sm flex items-center gap-1.5">
-                          <span>@{adm.username}</span>
-                          <span className="text-[9px] font-black text-amber-300 bg-amber-500/20 px-1.5 py-0.5 rounded border border-amber-500/30 uppercase">
-                            ADMIN
-                          </span>
-                        </div>
-                        <span className="text-[10px] text-slate-400 font-mono">ID: {adm.id}</span>
-                      </div>
-                    </div>
-
-                    <div className="text-right">
-                      <span className="text-[10px] text-slate-400 block font-bold uppercase">Active Rate</span>
-                      <span className="text-xs font-black text-amber-400 font-mono">{currentDiscount}% OFF</span>
-                    </div>
-                  </div>
-
-                  {isOwnerOrAnon ? (
-                    <>
-                      {/* Quick Presets */}
-                      <div className="space-y-1.5">
-                        <label className="text-[10px] text-slate-300 font-bold uppercase tracking-wider block">Select Discount Preset:</label>
-                        <div className="flex flex-wrap gap-1.5">
-                          {[0, 5, 10, 15, 20, 25, 30, 50].map((preset) => (
-                            <button
-                              key={preset}
-                              type="button"
-                              onClick={() => {
-                                soundManager.playPop();
-                                setAdminDiscountInputs(prev => ({ ...prev, [adm.id]: preset }));
-                              }}
-                              className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border transition cursor-pointer ${
-                                selectedVal === preset
-                                  ? 'bg-amber-500 text-slate-950 border-amber-400 shadow'
-                                  : 'bg-slate-900 text-slate-400 border-slate-800 hover:bg-slate-800 hover:text-white'
-                              }`}
-                            >
-                              {preset}% OFF
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Custom Range Slider & Live Pricing Preview */}
-                      <div className="bg-slate-900/90 p-3 rounded-xl border border-slate-800/80 space-y-2">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="text-slate-400 font-bold">Custom Rate:</span>
-                          <span className="font-black text-amber-300 font-mono text-sm">{selectedVal}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min="0"
-                          max="100"
-                          step="1"
-                          value={selectedVal}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            setAdminDiscountInputs(prev => ({ ...prev, [adm.id]: val }));
-                          }}
-                          className="w-full accent-amber-400 cursor-pointer"
-                        />
-
-                        {/* Live Calculation Example */}
-                        <div className="flex items-center justify-between text-[11px] font-mono pt-1 border-t border-slate-800/60">
-                          <span className="text-slate-400">₱100/k Service ➔</span>
-                          <span className="text-emerald-400 font-black">₱{discountedRate.toFixed(2)}/k</span>
-                        </div>
-                      </div>
-
-                      {/* Save Discount Button */}
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (onUpdateUserDiscount) {
-                            soundManager.playPop();
-                            const ok = await onUpdateUserDiscount(adm.id, selectedVal);
-                            if (ok) soundManager.playSuccessChime();
-                          }
-                        }}
-                        className="w-full py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs rounded-xl shadow transition cursor-pointer flex items-center justify-center gap-1.5"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Save {selectedVal}% Discount for @{adm.username}</span>
-                      </button>
-                    </>
-                  ) : (
-                    <div className="bg-slate-900/90 p-3.5 rounded-xl border border-slate-800/80 space-y-2.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-slate-400">Assigned Wholesale Discount:</span>
-                        <span className="font-mono font-black text-amber-300 text-sm">{currentDiscount}% OFF</span>
-                      </div>
-                      <div className="flex items-center justify-between text-[11px] font-mono pt-2 border-t border-slate-800/60">
-                        <span className="text-slate-400">Sample ₱100/k Service ➔</span>
-                        <span className="text-emerald-400 font-black">₱{discountedRate.toFixed(2)}/k</span>
-                      </div>
-                      <div className="flex items-center gap-1 text-[10px] text-slate-500 pt-1">
-                        <Lock className="w-3 h-3 text-amber-500/70" />
-                        <span>Fixed rate set by Super Admin</span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 0: SUPER ADMIN PLATFORM SETTINGS */}
-      {activeAdminTab === 'site_config' && (
-        <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 space-y-6">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-            <div>
-              <div className="inline-flex items-center gap-1.5 text-[10px] font-black text-pink-400 uppercase tracking-widest bg-pink-500/10 px-2.5 py-1 rounded-full border border-pink-500/30">
-                <Sparkles className="w-3 h-3" />
-                <span>{isOwnerOrAnon ? 'SUPER ADMIN CONFIGURATION & OVERRIDES' : 'PLATFORM SETTINGS (STAFF ACCESS)'}</span>
-              </div>
-              <h2 className="text-xl font-black text-white mt-1">Platform Master Settings</h2>
-              <p className="text-xs text-slate-400">
-                {isOwnerOrAnon
-                  ? 'All changes made here take effect globally for all members instantly.'
-                  : 'Manage platform settings and cash-in payment accounts.'}
-              </p>
-            </div>
-            <ChibiAvatar type="sakura" size="md" />
-          </div>
-
-          {!isOwnerOrAnon && (
-            <div className="bg-cyan-500/10 border border-cyan-500/30 rounded-2xl p-4 flex items-center gap-3">
-              <Sparkles className="w-5 h-5 text-cyan-400 shrink-0" />
-              <div>
-                <h4 className="text-xs font-bold text-cyan-300 font-mono">Staff Admin Mode</h4>
-                <p className="text-[11px] text-slate-300">
-                  You have access to update general platform configurations. Please verify your entries before saving.
-                </p>
-              </div>
-            </div>
-          )}
-
-          <form onSubmit={handleSaveSiteConfig} className="space-y-6 text-xs">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="bg-slate-800/60 p-4 rounded-2xl border border-slate-700/60 space-y-3">
-                <h3 className="font-extrabold text-slate-200 text-sm flex items-center gap-2">
-                  <Settings className="w-4 h-4 text-purple-400" />
-                  <span>Branding & Identity</span>
-                </h3>
-                <div>
-                  <label className="block text-slate-400 font-bold mb-1">Platform Site Name</label>
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
-                    value={cfgName}
-                    onChange={(e) => setCfgName(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-slate-100 font-bold disabled:opacity-60 disabled:cursor-not-allowed"
-                    placeholder="e.g. ChibiBoost SMM"
+                    placeholder="Search ID, member, service, link..."
+                    value={orderSearch}
+                    onChange={(e) => {
+                      setOrderSearch(e.target.value);
+                      setVisibleOrdersCount(25);
+                    }}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 pl-8 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
                   />
                 </div>
-                <div>
-                  <label className="block text-slate-400 font-bold mb-1">Tagline / Slogan</label>
-                  <input
-                    type="text"
-                    value={cfgSlogan}
-                    onChange={(e) => setCfgSlogan(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-slate-100 disabled:opacity-60 disabled:cursor-not-allowed"
-                    placeholder="e.g. Philippines #1 SMM Engine"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-slate-800/60 p-4 rounded-2xl border border-slate-700/60 space-y-4">
-              <h3 className="font-extrabold text-slate-200 text-sm flex items-center gap-2">
-                <Shield className="w-4 h-4 text-cyan-400" />
-                <span>System Operational Toggles</span>
-              </h3>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <label className="flex items-center justify-between p-3.5 bg-slate-900 rounded-xl border border-slate-700/60 cursor-pointer">
-                  <div>
-                    <div className="font-bold text-slate-200">Maintenance Mode</div>
-                    <div className="text-[11px] text-slate-400">Lock non-admin interactions during updates</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={cfgMaint}
-                    onChange={(e) => setCfgMaint(e.target.checked)}
-                    className="w-5 h-5 accent-pink-500 rounded cursor-pointer disabled:cursor-not-allowed"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between p-3.5 bg-slate-900 rounded-xl border border-slate-700/60 cursor-pointer">
-                  <div>
-                    <div className="font-bold text-slate-200">Auto Forward Orders to API</div>
-                    <div className="text-[11px] text-slate-400">Automatically push placed orders to connected providers</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={cfgAutoFwd}
-                    onChange={(e) => setCfgAutoFwd(e.target.checked)}
-                    className="w-5 h-5 accent-purple-500 rounded cursor-pointer disabled:cursor-not-allowed"
-                  />
-                </label>
-              </div>
-
-              <div>
-                <label className="block text-slate-400 font-bold mb-1">Global Site Announcement Banner</label>
-                <input
-                  type="text"
-                  value={cfgAnnounce}
-                  onChange={(e) => setCfgAnnounce(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-slate-100 disabled:opacity-60 disabled:cursor-not-allowed"
-                  placeholder="e.g. ⚡ GCash and Maya automatic deposits active 24/7!"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-400 font-bold mb-1">Support Telegram Handle / Link</label>
-                  <input
-                    type="text"
-                    value={cfgTelegram}
-                    onChange={(e) => setCfgTelegram(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-slate-100 font-mono disabled:opacity-60 disabled:cursor-not-allowed"
-                    placeholder="https://t.me/ChibiBoostSupport"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-400 font-bold mb-1">Support Email Address</label>
-                  <input
-                    type="email"
-                    value={cfgEmail}
-                    onChange={(e) => setCfgEmail(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-slate-100 font-mono disabled:opacity-60 disabled:cursor-not-allowed"
-                    placeholder="support@chibiboost.ph"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* MANUAL CASH-IN PAYMENT NUMBERS (GCASH & MAYA) */}
-            <div className="bg-slate-800/60 p-5 rounded-2xl border border-emerald-500/40 space-y-4 shadow-lg">
-              <div className="flex items-center justify-between border-b border-slate-700/60 pb-3">
-                <div className="flex items-center gap-2">
-                  <Wallet className="w-5 h-5 text-emerald-400" />
-                  <div>
-                    <h3 className="font-extrabold text-white text-sm">
-                      Owner Manual Cash-In Payment Numbers (GCash & Maya)
-                    </h3>
-                    <p className="text-[11px] text-slate-400">
-                      Ang mga numerong ito ang makikita ng customers sa Add Funds page para sa manual transfer.
-                    </p>
-                  </div>
-                </div>
-                <span className="bg-emerald-500/20 text-emerald-300 text-[10px] font-black px-2.5 py-1 rounded-full border border-emerald-500/40 uppercase">
-                  Active Numbers
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* GCash Settings */}
-                <div className="bg-slate-900/90 p-4 rounded-xl border border-blue-500/30 space-y-3">
-                  <div className="flex items-center gap-1.5 text-blue-400 font-black text-xs uppercase tracking-wider">
-                    <span>📱</span>
-                    <span>GCash Payment Details</span>
-                  </div>
-                  <div>
-                    <label className="block text-slate-400 font-bold mb-1 text-[11px]">GCash Mobile Number</label>
-                    <input
-                      type="text"
-                      value={cfgGcashNumber}
-                      onChange={(e) => setCfgGcashNumber(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-emerald-400 font-mono font-black text-sm disabled:opacity-60 disabled:cursor-not-allowed"
-                      placeholder="e.g. 09918273645"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-400 font-bold mb-1 text-[11px]">GCash Account Name</label>
-                    <input
-                      type="text"
-                      value={cfgGcashAccountName}
-                      onChange={(e) => setCfgGcashAccountName(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-slate-200 font-bold text-xs disabled:opacity-60 disabled:cursor-not-allowed"
-                      placeholder="e.g. JUAN DELA CRUZ / CHIBIBOOST"
-                    />
-                  </div>
-                </div>
-
-                {/* Maya Settings */}
-                <div className="bg-slate-900/90 p-4 rounded-xl border border-emerald-500/30 space-y-3">
-                  <div className="flex items-center gap-1.5 text-emerald-400 font-black text-xs uppercase tracking-wider">
-                    <span>💳</span>
-                    <span>Maya Payment Details</span>
-                  </div>
-                  <div>
-                    <label className="block text-slate-400 font-bold mb-1 text-[11px]">Maya Mobile Number</label>
-                    <input
-                      type="text"
-                      value={cfgMayaNumber}
-                      onChange={(e) => setCfgMayaNumber(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-emerald-400 font-mono font-black text-sm disabled:opacity-60 disabled:cursor-not-allowed"
-                      placeholder="e.g. 09918273645"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-400 font-bold mb-1 text-[11px]">Maya Account Name</label>
-                    <input
-                      type="text"
-                      value={cfgMayaAccountName}
-                      onChange={(e) => setCfgMayaAccountName(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-slate-200 font-bold text-xs disabled:opacity-60 disabled:cursor-not-allowed"
-                      placeholder="e.g. JUAN DELA CRUZ / CHIBIBOOST"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-slate-400 font-bold mb-1 text-[11px]">Custom Manual Transfer Instructions (Tagalog / English)</label>
-                <textarea
-                  rows={2}
-                  value={cfgManualInstructions}
-                  onChange={(e) => setCfgManualInstructions(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-slate-200 text-xs disabled:opacity-60 disabled:cursor-not-allowed"
-                  placeholder="e.g. I-send ang bayad sa GCash o Maya number sa taas, kopyahin ang Ref # at ilagay sa form..."
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              className="w-full py-4 bg-gradient-to-r from-pink-500 to-purple-600 hover:from-pink-400 hover:to-purple-500 text-white font-black text-sm rounded-2xl shadow-lg transition cursor-pointer flex items-center justify-center gap-2"
-            >
-              <CheckCircle2 className="w-5 h-5" />
-              <span>Save & Publish Platform Settings</span>
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* TAB 1: ANALYTICS & REPORTS */}
-      {activeAdminTab === 'analytics' && analytics && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-slate-900/80 border border-slate-800 p-5 rounded-3xl space-y-1">
-              <div className="text-xs text-slate-400 font-bold uppercase">Total Revenue</div>
-              <div className="text-2xl font-black text-emerald-400">₱{(analytics.totalRevenue || 0).toFixed(2)}</div>
-            </div>
-            <div className="bg-slate-900/80 border border-slate-800 p-5 rounded-3xl space-y-1">
-              <div className="text-xs text-slate-400 font-bold uppercase">Total Orders</div>
-              <div className="text-2xl font-black text-pink-400">{analytics.totalOrders}</div>
-            </div>
-            <div className="bg-slate-900/80 border border-slate-800 p-5 rounded-3xl space-y-1">
-              <div className="text-xs text-slate-400 font-bold uppercase">Total Members</div>
-              <div className="text-2xl font-black text-cyan-400">{analytics.totalUsers}</div>
-            </div>
-            <div className="bg-slate-900/80 border border-slate-800 p-5 rounded-3xl space-y-1">
-              <div className="text-xs text-slate-400 font-bold uppercase">Active Services</div>
-              <div className="text-2xl font-black text-purple-400">{analytics.activeServicesCount}</div>
-            </div>
-          </div>
-
-          {/* Daily Revenue Trend & Platform Breakdown */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 space-y-4">
-              <h3 className="text-sm font-black text-white uppercase tracking-wider">7-Day Sales Trend</h3>
-              <div className="space-y-2">
-                {analytics.dailyRevenue.map((d) => (
-                  <div key={d.date} className="flex items-center justify-between text-xs font-mono bg-slate-800/50 p-2.5 rounded-xl border border-slate-700/50">
-                    <span className="text-slate-300">{d.date}</span>
-                    <span className="text-pink-300 font-bold">{d.ordersCount} Orders</span>
-                    <span className="text-emerald-400 font-black">₱{d.amount.toFixed(2)}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 space-y-4">
-              <h3 className="text-sm font-black text-white uppercase tracking-wider">Sales by Platform</h3>
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                {Object.entries(analytics.platformSales).map(([plat, amt]) => (
-                  <div key={plat} className="bg-slate-800/60 p-3 rounded-2xl border border-slate-700/50">
-                    <div className="uppercase font-bold text-slate-400 text-[10px]">{plat}</div>
-                    <div className="text-sm font-black text-cyan-300 font-mono">₱{Number(amt || 0).toFixed(2)}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: API PROVIDERS MANAGEMENT */}
-      {activeAdminTab === 'providers' && (
-        <div className="space-y-6">
-          {/* Sync Status Banner */}
-          {syncStatusBanner && (
-            <div
-              className={`p-4 rounded-2xl border text-xs flex items-center justify-between gap-3 animate-fade-in ${
-                syncStatusBanner.type === 'success'
-                  ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-200'
-                  : syncStatusBanner.type === 'error'
-                  ? 'bg-rose-950/70 border-rose-500/50 text-rose-200'
-                  : 'bg-cyan-950/70 border-cyan-500/50 text-cyan-200'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                {syncStatusBanner.type === 'success' ? (
-                  <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-                ) : (
-                  <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0" />
+                {onSyncOrders && (
+                  <button
+                    type="button"
+                    disabled={isSyncingOrders}
+                    onClick={async () => {
+                      setIsSyncingOrders(true);
+                      soundManager.playPop();
+                      await onSyncOrders();
+                      setIsSyncingOrders(false);
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOrders ? 'animate-spin' : ''}`} />
+                    <span>{isSyncingOrders ? 'Syncing...' : 'Sync Active'}</span>
+                  </button>
                 )}
-                <div>
-                  <div className="font-bold">{syncStatusBanner.message}</div>
-                  {syncStatusBanner.balance && (
-                    <div className="text-[11px] opacity-90 mt-0.5 font-mono">
-                      Live Balance on Provider:{' '}
-                      <strong className="text-emerald-300">
-                        {syncStatusBanner.currency || 'USD'} {syncStatusBanner.balance}
-                      </strong>{' '}
-                      • {syncStatusBanner.count || 0} real services synchronized to catalog!
-                    </div>
-                  )}
-                </div>
               </div>
-              <button
-                onClick={() => setSyncStatusBanner(null)}
-                className="text-slate-400 hover:text-white text-xs px-2 py-1 bg-slate-800/80 rounded-lg cursor-pointer"
-              >
-                Dismiss
-              </button>
             </div>
-          )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Main SMM API Configuration Card */}
-            <div className="lg:col-span-6 bg-slate-900/90 border border-purple-900/40 rounded-3xl p-6 space-y-5 shadow-2xl relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-48 h-48 bg-purple-600/10 rounded-full blur-3xl pointer-events-none" />
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+              {(['all', 'active', ...ORDER_STATUSES] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => {
+                    soundManager.playPop();
+                    setOrderStatusFilter(st);
+                    setVisibleOrdersCount(25);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition cursor-pointer ${
+                    orderStatusFilter === st
+                      ? 'bg-cyan-500 text-slate-950 border-cyan-400 font-black'
+                      : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {st === 'all' ? 'All' : st === 'active' ? 'Active Queue' : st}
+                </button>
+              ))}
+            </div>
 
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <Zap className="w-4 h-4 text-pink-400" />
-                    <h3 className="text-sm font-black text-white uppercase tracking-wider">
-                      SMM API URL <span className="text-pink-400 text-xs font-normal">(Unlocked for Admin)</span>
-                    </h3>
-                  </div>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    Default: <span className="font-mono text-cyan-400">https://example.com/api/v2</span>
-                  </p>
-                </div>
-                <span className="px-2.5 py-1 bg-pink-500/20 text-pink-300 border border-pink-500/30 rounded-full text-[10px] font-extrabold uppercase">
-                  V2 Standard
-                </span>
-              </div>
-
-              <div className="space-y-4 text-xs">
-                {/* Provider Label / Name */}
-                <div>
-                  <label className="block text-slate-300 font-bold mb-1">Provider Label / Name</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Master SMM Engine"
-                    value={provName}
-                    onChange={(e) => setProvName(e.target.value)}
-                    className="w-full bg-slate-800/90 border border-slate-700 rounded-xl p-3 text-slate-100 placeholder-slate-500 focus:border-pink-500 focus:outline-none transition"
-                  />
-                </div>
-
-                {/* SMM API URL input */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-slate-300 font-bold flex items-center gap-1.5">
-                      <LinkIcon className="w-3.5 h-3.5 text-cyan-400" />
-                      <span>SMM API URL Endpoint</span>
-                    </label>
-                    {provUrl && onAddSavedUrl && (
-                      <button
-                        type="button"
-                        onClick={handleSaveCurrentUrl}
-                        className="text-[10px] text-pink-400 hover:text-pink-300 flex items-center gap-1 font-bold cursor-pointer transition"
-                      >
-                        <Heart className="w-3 h-3 text-pink-500 fill-pink-500/40" />
-                        <span>Save Current URL</span>
-                      </button>
-                    )}
-                  </div>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      placeholder="https://smmprovider.com/api/v2"
-                      value={provUrl}
-                      onChange={(e) => setProvUrl(e.target.value)}
-                      className="w-full bg-slate-800/90 border border-slate-700 rounded-xl p-3 pl-9 text-slate-100 font-mono text-[11px] placeholder-slate-500 focus:border-pink-500 focus:outline-none transition"
-                    />
-                    <Globe className="w-4 h-4 text-slate-500 absolute left-3 top-3.5" />
-                  </div>
-                </div>
-
-                {/* Saved API URLs Drawer / Pill List */}
-                {savedUrls && savedUrls.length > 0 && (
-                  <div className="bg-slate-950/60 border border-slate-800/80 rounded-2xl p-3 space-y-2">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-bold text-slate-400 flex items-center gap-1">
-                        <Heart className="w-3 h-3 text-pink-400 fill-pink-400" />
-                        <span>My Saved API URLs ({savedUrls.length})</span>
-                      </span>
-                    </div>
-                    <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                      {savedUrls.map((s) => (
-                        <div
-                          key={s.id}
-                          className={`flex items-center justify-between p-2 rounded-xl border text-[11px] transition ${
-                            provUrl === (s.apiUrl || s.url)
-                              ? 'bg-pink-950/40 border-pink-500/50 text-pink-200'
-                              : 'bg-slate-800/50 border-slate-700/50 text-slate-300 hover:bg-slate-800'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handleSelectSavedUrl(s)}
-                            className="text-left font-mono truncate flex-1 flex items-center gap-2 cursor-pointer"
-                          >
-                            <span className="font-bold text-white truncate">{s.name || 'Endpoint'}:</span>
-                            <span className="text-slate-400 truncate text-[10px]">{s.apiUrl || s.url}</span>
-                          </button>
-                          {onDeleteSavedUrl && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-300">
+                <thead className="bg-slate-950 text-slate-400 font-bold uppercase border-b border-slate-800">
+                  <tr>
+                    <th className="p-3">Order</th>
+                    <th className="p-3">Member</th>
+                    <th className="p-3">Service & Link</th>
+                    <th className="p-3">Qty / Rem</th>
+                    <th className="p-3">Charge</th>
+                    <th className="p-3">Status</th>
+                    <th className="p-3 text-right">Override</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/80 font-mono tabular-nums">
+                  {shownOrders.map((o) => (
+                    <tr key={o.id} className="hover:bg-slate-800/40">
+                      <td className="p-3">
+                        <div className="font-bold text-pink-400">#{o.id}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {new Date(o.createdAt).toLocaleDateString()}
+                        </div>
+                      </td>
+                      <td className="p-3 text-slate-200 font-bold">@{o.username}</td>
+                      <td className="p-3 max-w-xs">
+                        <div className="text-slate-200 font-sans font-semibold truncate">{o.serviceName}</div>
+                        <div className="flex items-center gap-1.5 text-[10px] text-slate-400 truncate mt-0.5">
+                          <span className="truncate max-w-[180px]">{o.link}</span>
+                          {o.link && (
                             <button
                               type="button"
-                              onClick={() => onDeleteSavedUrl(s.id)}
-                              className="p-1 text-slate-500 hover:text-rose-400 transition ml-2 cursor-pointer"
-                              title="Delete saved URL"
+                              onClick={() => copyText(o.link, `ord_${o.id}`)}
+                              className="text-slate-400 hover:text-white cursor-pointer shrink-0"
+                              title="Copy target link"
                             >
-                              <Trash2 className="w-3 h-3" />
+                              {copiedId === `ord_${o.id}` ? (
+                                <Check className="w-3 h-3 text-emerald-400" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
                             </button>
                           )}
                         </div>
-                      ))}
+                      </td>
+                      <td className="p-3">
+                        <div>{o.quantity.toLocaleString()}</div>
+                        <div className="text-[10px] text-slate-500">rem {o.remains.toLocaleString()}</div>
+                      </td>
+                      <td className="p-3 text-emerald-400 font-bold">₱{o.charge.toFixed(2)}</td>
+                      <td className="p-3">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-lg text-[10px] font-bold border ${
+                            o.status === 'Completed'
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                              : o.status === 'Canceled'
+                              ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                              : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35'
+                          }`}
+                        >
+                          {o.status}
+                        </span>
+                      </td>
+                      <td className="p-3 text-right">
+                        <select
+                          value={o.status}
+                          onChange={(e) => onUpdateOrderStatus(o.id, e.target.value as OrderStatus)}
+                          className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-100 cursor-pointer"
+                        >
+                          <option value="Pending">Pending</option>
+                          <option value="Processing">Processing</option>
+                          <option value="In Progress">In Progress</option>
+                          <option value="Completed">Completed</option>
+                          <option value="Partial">Partial</option>
+                          <option value="Canceled">Canceled & Refund</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                  {shownOrders.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="text-center py-10 text-slate-500 font-sans">
+                        No orders match the current filter.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {visibleOrdersCount < filteredOrders.length && (
+              <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-xs text-slate-400">
+                <span className="tabular-nums">
+                  Showing {shownOrders.length} of {filteredOrders.length} orders
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setVisibleOrdersCount((prev) => prev + 25)}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold cursor-pointer"
+                >
+                  Load More (+25)
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* ==========================================
+          TAB 3: USERS, STAFF ADMIN & BALANCES
+         ========================================== */}
+      {activeAdminTab === 'users' && (() => {
+        const effectiveSelectedUserId = selectedUserId || users[0]?.id || '';
+        const currentSelectedUser = users.find((u) => u.id === effectiveSelectedUserId) || users[0];
+        const currentBal = currentSelectedUser ? currentSelectedUser.balance || 0 : 0;
+        const numericAmount = Math.abs(Number(adjustAmountInput) || 0);
+        const projectedBal =
+          balanceAction === 'add' ? currentBal + numericAmount : Math.max(0, currentBal - numericAmount);
+
+        const targetSelectedIsProtected = Boolean(
+          currentSelectedUser &&
+            !isSuperAdmin &&
+            (currentSelectedUser.role === 'admin' ||
+              ['admin', 'owner', 'anon'].includes(currentSelectedUser.username.toLowerCase()))
+        );
+
+        const handleAdjustBalanceSubmit = async (e: React.FormEvent) => {
+          e.preventDefault();
+          if (!effectiveSelectedUserId || numericAmount <= 0 || targetSelectedIsProtected) return;
+          const finalAmount = balanceAction === 'add' ? numericAmount : -numericAmount;
+          soundManager.playPop();
+          const ok = await onAdjustBalance(effectiveSelectedUserId, finalAmount);
+          if (ok) soundManager.playSuccessChime();
+        };
+
+        const onlineTotal = usersWithActivity.filter((u) => u.activity.isOnline).length;
+        const offlineTotal = usersWithActivity.length - onlineTotal;
+        const adminsTotal = usersWithActivity.filter((u) => u.role === 'admin').length;
+        const blockedTotal = usersWithActivity.filter((u) => u.isBlocked).length;
+
+        const filteredUsers = usersWithActivity.filter((u) => {
+          if (memberStatusTab === 'online' && !u.activity.isOnline) return false;
+          if (memberStatusTab === 'offline' && u.activity.isOnline) return false;
+          if (memberStatusTab === 'admins' && u.role !== 'admin') return false;
+          if (memberStatusTab === 'blocked' && !u.isBlocked) return false;
+          if (!memberListSearch.trim()) return true;
+          const q = memberListSearch.toLowerCase();
+          return (
+            u.username.toLowerCase().includes(q) ||
+            u.role.toLowerCase().includes(q) ||
+            u.id.toLowerCase().includes(q)
+          );
+        });
+
+        return (
+          <div className="space-y-6">
+            <div className={`grid grid-cols-1 ${isSuperAdmin && onCreateAdmin ? 'xl:grid-cols-3' : ''} gap-5`}>
+              {/* Balance Adjustment Box */}
+              <div
+                id="balance-adjustment-section"
+                className={`${
+                  isSuperAdmin && onCreateAdmin ? 'xl:col-span-2' : ''
+                } bg-slate-900/90 border border-purple-500/30 rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                  <div>
+                    <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
+                      <Wallet className="w-4 h-4 text-emerald-400" />
+                      <span>Member Balance Adjustment</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Pick a member directly below or tap Adjust Balance on any member card.
+                    </p>
+                  </div>
+                  <select
+                    value={effectiveSelectedUserId}
+                    onChange={(e) => setSelectedUserId(e.target.value)}
+                    className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-bold max-w-xs cursor-pointer"
+                  >
+                    {users.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        @{u.username} ({u.role.toUpperCase()} · ₱{(u.balance || 0).toFixed(2)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {currentSelectedUser && (
+                  <div className="bg-slate-950/80 border border-slate-800 p-3.5 rounded-2xl flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onPreviewUser?.({
+                            username: currentSelectedUser.username,
+                            avatarChibi: currentSelectedUser.avatarChibi || 'neko',
+                            role: currentSelectedUser.role,
+                          })
+                        }
+                        title={`Preview @${currentSelectedUser.username}`}
+                        className="rounded-full hover:scale-105 transition cursor-pointer shrink-0"
+                      >
+                        <ChibiAvatar type={currentSelectedUser.avatarChibi || 'neko'} size="sm" />
+                      </button>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-extrabold text-white text-sm">
+                            @{currentSelectedUser.username}
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg uppercase bg-purple-500/15 text-purple-300 border border-purple-500/30">
+                            {currentSelectedUser.role}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 tabular-nums">
+                          Orders: {currentSelectedUser.totalOrders || 0} • Spent: ₱
+                          {(currentSelectedUser.totalSpent || 0).toFixed(2)}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-right tabular-nums">
+                      <span className="text-[10px] text-slate-400 uppercase font-bold block">Balance</span>
+                      <span className="text-base font-black text-emerald-400 font-mono">
+                        ₱{(currentSelectedUser.balance || 0).toFixed(2)}
+                      </span>
                     </div>
                   </div>
                 )}
 
-                {/* API Key Input */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-slate-300 font-bold flex items-center gap-1.5">
-                      <Key className="w-3.5 h-3.5 text-amber-400" />
-                      <span>API Secret Key 🔑</span>
-                    </label>
-                    <span className="text-[10px] text-slate-400 font-mono">Global Provider Master Key</span>
-                  </div>
-                  <div className="relative">
-                    <input
-                      type={showApiKey ? 'text' : 'password'}
-                      placeholder="e.g. 7f3b892a014e44b9..."
-                      value={provKey}
-                      onChange={(e) => setProvKey(e.target.value)}
-                      className="w-full bg-slate-800/90 border border-slate-700 rounded-xl p-3 pl-9 pr-10 text-slate-100 font-mono text-[11px] placeholder-slate-500 focus:border-pink-500 focus:outline-none transition"
-                    />
-                    <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3.5" />
-                    <button
-                      type="button"
-                      onClick={() => setShowApiKey(!showApiKey)}
-                      className="absolute right-3 top-3.5 text-slate-400 hover:text-slate-200 cursor-pointer"
-                      title={showApiKey ? 'Hide Key' : 'Show Key'}
-                    >
-                      {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Profit Markup Margin */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-slate-300 font-bold">Profit Markup Margin (%)</label>
-                    <span className="text-pink-400 font-mono font-black text-xs">+{provMargin}% Markup</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      min={0}
-                      max={500}
-                      value={provMargin}
-                      onChange={(e) => setProvMargin(e.target.value === '' ? '' : Number(e.target.value))}
-                      className="w-24 bg-slate-800 border border-slate-700 rounded-xl p-2.5 text-slate-100 font-mono text-center font-bold"
-                    />
-                    <div className="flex items-center gap-1 flex-1">
-                      {[0, 15, 20, 30, 50].map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => setProvMargin(preset)}
-                          className={`flex-1 py-2 text-[10px] font-bold rounded-lg transition cursor-pointer ${
-                            provMargin === preset
-                              ? 'bg-pink-600 text-white'
-                              : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
-                          }`}
-                        >
-                          {preset === 0 ? '0% (Live)' : `+${preset}%`}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <p className="text-[10.5px] text-slate-400 mt-1.5 leading-relaxed bg-slate-950/40 border border-slate-800/80 p-2 rounded-xl">
-                    ✨ <span className="text-pink-400 font-extrabold">Tip:</span> Piliin ang <span className="text-pink-300 font-black font-mono">0% (Live)</span> markup para gayahin nang eksakto ang presyo mula sa iyong live SMM provider (walang patong).
-                  </p>
-                </div>
-
-                {/* Replace Existing Option */}
-                <label className="flex items-center gap-2 text-slate-300 cursor-pointer pt-1">
-                  <input
-                    type="checkbox"
-                    checked={replaceExisting}
-                    onChange={(e) => setReplaceExisting(e.target.checked)}
-                    className="w-4 h-4 accent-pink-500 rounded cursor-pointer"
-                  />
-                  <span className="text-[11px] text-slate-300">
-                    Replace existing catalog services with the newly fetched ones
-                  </span>
-                </label>
-
-                {/* Primary Action Buttons */}
-                <div className="space-y-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => handleSaveAndSync()}
-                    disabled={isSavingAndSyncing || !provUrl || !provKey}
-                    className="w-full py-3.5 bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 disabled:opacity-50 text-white font-black rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-pink-600/30 cursor-pointer"
-                  >
-                    {isSavingAndSyncing ? (
-                      <>
-                        <RefreshCw className="w-4 h-4 animate-spin text-white" />
-                        <span>Connecting & Fetching Real Services + Balance...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Save className="w-4 h-4" />
-                        <span>💾 Save & Auto-Sync Real Services + Live Balance</span>
-                      </>
-                    )}
-                  </button>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      disabled={isCheckingBalance || !provUrl || !provKey}
-                      onClick={async () => {
-                        setIsCheckingBalance(true);
-                        try {
-                          const token = localStorage.getItem('chibi_session_token') || '';
-                          const res = await fetch('/api/admin/providers/test', {
-                            method: 'POST',
-                            headers: {
-                              'Content-Type': 'application/json',
-                              Authorization: `Bearer ${token}`,
-                            },
-                            body: JSON.stringify({ apiUrl: provUrl, apiKey: provKey }),
-                          });
-                          const { ok, data } = await parseApiResponse(res);
-                          if (ok && data?.success) {
-                            soundManager.playSuccessChime();
-                            setSyncStatusBanner({
-                              type: 'success',
-                              message: `Provider API Connected!`,
-                              balance: data.balance,
-                              currency: data.currency,
-                            });
-                          } else {
-                            soundManager.playError();
-                            setSyncStatusBanner({
-                              type: 'error',
-                              message: data.error || 'Failed to check balance.',
-                            });
-                          }
-                        } catch (err: any) {
-                          soundManager.playError();
-                          setSyncStatusBanner({
-                            type: 'error',
-                            message: err.message || 'Error checking balance.',
-                          });
-                        } finally {
-                          setIsCheckingBalance(false);
-                        }
-                      }}
-                      className="py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl font-bold transition flex items-center justify-center gap-1.5 text-[11px] cursor-pointer disabled:opacity-50"
-                    >
-                      <DollarSign className={`w-3.5 h-3.5 text-emerald-400 ${isCheckingBalance ? 'animate-pulse' : ''}`} />
-                      <span>{isCheckingBalance ? 'Checking...' : 'Check Live Balance'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleSaveAndSync()}
-                      disabled={isSavingAndSyncing || !provUrl || !provKey}
-                      className="py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl font-bold transition flex items-center justify-center gap-1.5 text-[11px] cursor-pointer disabled:opacity-50"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 text-pink-400 ${isSavingAndSyncing ? 'animate-spin' : ''}`} />
-                      <span>Sync Services Only</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Active Configured Providers & Live Status */}
-            <div className="lg:col-span-6 space-y-4">
-              <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                  <div className="flex items-center gap-2">
-                    <Database className="w-4 h-4 text-cyan-400" />
-                    <h3 className="text-sm font-black text-white uppercase tracking-wider">
-                      Active Providers ({providers.length})
-                    </h3>
-                  </div>
-                  <span className="text-[11px] font-mono text-emerald-400 flex items-center gap-1 font-bold">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping inline-block" />
-                    Live Sync Ready
-                  </span>
-                </div>
-
-                {providers.length === 0 ? (
-                  <div className="text-center py-10 bg-slate-950/40 rounded-2xl border border-dashed border-slate-800 p-6 space-y-2">
-                    <Database className="w-8 h-8 text-slate-600 mx-auto" />
-                    <div className="text-xs font-bold text-slate-300">No SMM Providers Configured</div>
-                    <p className="text-[11px] text-slate-500 max-w-xs mx-auto">
-                      Fill in your SMM API URL and Key on the left, then click Save & Auto-Sync to load real services.
+                {targetSelectedIsProtected ? (
+                  <div className="bg-rose-500/10 border border-rose-500/30 rounded-2xl p-5 text-center space-y-2">
+                    <Lock className="w-6 h-6 text-rose-400 mx-auto" />
+                    <div className="text-xs font-black text-rose-300 uppercase">Restricted Account</div>
+                    <p className="text-xs text-slate-300">
+                      Staff Admins cannot modify balances of Admin or Super Admin accounts.
                     </p>
                   </div>
                 ) : (
-                  <div className="space-y-3">
-                    {providers.map((p) => (
-                      <div
-                        key={p.id}
-                        className="bg-slate-950/70 border border-slate-800/80 p-4 rounded-2xl space-y-3 text-xs shadow-md"
+                  <form onSubmit={handleAdjustBalanceSubmit} className="space-y-3 text-xs">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBalanceAction('add');
+                          soundManager.playPop();
+                        }}
+                        className={`py-2.5 px-4 rounded-xl font-black flex items-center justify-center gap-1.5 border cursor-pointer transition ${
+                          balanceAction === 'add'
+                            ? 'bg-emerald-600 text-white border-emerald-400'
+                            : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+                        }`}
                       >
-                        <div className="flex items-center justify-between font-bold text-slate-100">
-                          <div className="flex items-center gap-2">
-                            <span className="font-extrabold text-white text-sm">{p.name}</span>
-                            <span className="px-2 py-0.5 bg-pink-500/20 text-pink-300 border border-pink-500/30 rounded-full text-[10px] font-mono">
-                              +{p.marginPercent}% Markup
-                            </span>
-                          </div>
-                          <span className="text-[10px] text-slate-500 font-mono">ID: {p.id.substring(0, 8)}</span>
-                        </div>
+                        <Plus className="w-4 h-4" />
+                        <span>Add Funds</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBalanceAction('deduct');
+                          soundManager.playPop();
+                        }}
+                        className={`py-2.5 px-4 rounded-xl font-black flex items-center justify-center gap-1.5 border cursor-pointer transition ${
+                          balanceAction === 'deduct'
+                            ? 'bg-rose-600 text-white border-rose-400'
+                            : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+                        }`}
+                      >
+                        <Minus className="w-4 h-4" />
+                        <span>Deduct Funds</span>
+                      </button>
+                    </div>
 
-                        <div className="font-mono text-slate-400 text-[11px] bg-slate-900/90 p-2 rounded-xl border border-slate-800 truncate flex items-center gap-1.5">
-                          <Globe className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                          <span className="truncate">{p.apiUrl}</span>
-                        </div>
-
-                        {/* Balance & Services Stats */}
-                        <div className="grid grid-cols-2 gap-2 text-[11px]">
-                          <div className="bg-slate-900/90 p-2.5 rounded-xl border border-slate-800 space-y-0.5">
-                            <span className="text-slate-400 text-[10px] uppercase font-bold block">Live Balance</span>
-                            <div className="font-bold text-emerald-400 font-mono text-xs">
-                              {p.cachedBalance ? (
-                                `${p.currency || 'USD'} ${p.cachedBalance}`
-                              ) : providerBalances[p.id] ? (
-                                providerBalances[p.id]
-                              ) : (
-                                <span className="text-amber-400">Click Fetch</span>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="bg-slate-900/90 p-2.5 rounded-xl border border-slate-800 space-y-0.5">
-                            <span className="text-slate-400 text-[10px] uppercase font-bold block">Catalog Services</span>
-                            <div className="font-bold text-cyan-300 font-mono text-xs">
-                              {p.totalServicesSynced || services.length || 0} Synced
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between pt-2 border-t border-slate-800 gap-2">
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <div className="relative flex-1">
+                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-bold text-slate-400 font-mono">
+                          ₱
+                        </span>
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="any"
+                          inputMode="decimal"
+                          value={adjustAmountInput}
+                          onChange={(e) =>
+                            setAdjustAmountInput(e.target.value === '' ? '' : Number(e.target.value))
+                          }
+                          className="w-full bg-slate-950 border border-slate-700 rounded-xl py-2.5 pl-8 pr-3 text-slate-100 font-mono font-bold tabular-nums focus:border-pink-500 focus:outline-none"
+                        />
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[50, 100, 250, 500, 1000].map((preset) => (
                           <button
+                            key={preset}
                             type="button"
                             onClick={() => {
-                              setSelectedProviderId(p.id);
-                              setProvName(p.name);
-                              setProvUrl(p.apiUrl);
-                              setProvKey(p.apiKey);
-                              setProvMargin(p.marginPercent);
+                              setAdjustAmountInput(preset);
                               soundManager.playPop();
                             }}
-                            className="text-[11px] text-purple-400 hover:text-purple-300 font-bold cursor-pointer"
+                            className={`px-2.5 py-2 rounded-xl font-mono text-[11px] font-bold border cursor-pointer tabular-nums ${
+                              adjustAmountInput === preset
+                                ? 'bg-pink-500/25 border-pink-400 text-pink-200'
+                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
                           >
-                            Edit Settings
+                            ₱{preset}
                           </button>
-
-                          <div className="flex items-center gap-2">
-                            <button
-                              onClick={() => handleTestProvider(p.id, p.apiUrl, p.apiKey)}
-                              disabled={testingId === p.id}
-                              className="px-2.5 py-1.5 bg-cyan-500/20 hover:bg-cyan-500 text-cyan-300 hover:text-white border border-cyan-500/40 rounded-xl font-bold transition flex items-center gap-1 cursor-pointer text-[11px]"
-                            >
-                              <Zap className={`w-3 h-3 ${testingId === p.id ? 'animate-spin' : ''}`} />
-                              <span>{testingId === p.id ? 'Testing...' : 'Fetch Key & Balance'}</span>
-                            </button>
-                            <button
-                              onClick={() => handleSyncProvider(p.id)}
-                              disabled={syncingId === p.id}
-                              className="px-2.5 py-1.5 bg-pink-500/20 hover:bg-pink-500 text-pink-300 hover:text-white border border-pink-500/40 rounded-xl font-bold transition flex items-center gap-1 cursor-pointer text-[11px]"
-                            >
-                              <RefreshCw className={`w-3 h-3 ${syncingId === p.id ? 'animate-spin' : ''}`} />
-                              <span>{syncingId === p.id ? 'Syncing...' : 'Sync Services'}</span>
-                            </button>
-                            {onDeleteProvider && (
-                              <button
-                                onClick={() => {
-                                  if (confirm(`Remove provider ${p.name}?`)) {
-                                    onDeleteProvider(p.id);
-                                  }
-                                }}
-                                className="p-1.5 bg-rose-500/20 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/40 rounded-xl font-bold transition cursor-pointer"
-                                title="Delete Provider"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
+                    </div>
+
+                    {currentSelectedUser && numericAmount > 0 && (
+                      <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between font-mono tabular-nums">
+                        <span className="text-slate-400">Current: ₱{currentBal.toFixed(2)}</span>
+                        <span
+                          className={`font-bold flex items-center gap-1 ${
+                            balanceAction === 'add' ? 'text-emerald-400' : 'text-rose-400'
+                          }`}
+                        >
+                          {balanceAction === 'add' ? (
+                            <ArrowUpRight className="w-3.5 h-3.5" />
+                          ) : (
+                            <ArrowDownRight className="w-3.5 h-3.5" />
+                          )}
+                          <span>{balanceAction === 'add' ? '+' : '-'}₱{numericAmount.toFixed(2)}</span>
+                        </span>
+                        <span className="text-cyan-300 font-black">New: ₱{projectedBal.toFixed(2)}</span>
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={!effectiveSelectedUserId || numericAmount <= 0}
+                      className={`w-full py-3 rounded-xl font-black transition cursor-pointer disabled:opacity-45 ${
+                        balanceAction === 'add'
+                          ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                          : 'bg-rose-600 hover:bg-rose-500 text-white'
+                      }`}
+                    >
+                      {balanceAction === 'add' ? 'Confirm Credit' : 'Confirm Deduction'} ₱
+                      {numericAmount.toFixed(2)} {currentSelectedUser ? `for @${currentSelectedUser.username}` : ''}
+                    </button>
+                  </form>
                 )}
               </div>
+
+              {/* Super Admin: Create / Promote Staff Admin */}
+              {isSuperAdmin && onCreateAdmin && (
+                <div className="bg-slate-900/90 border border-amber-500/30 rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl">
+                  <div>
+                    <h3 className="text-sm font-black text-amber-300 uppercase tracking-wider flex items-center gap-2">
+                      <UserPlus className="w-4 h-4 text-amber-400" />
+                      <span>Create / Promote Staff Admin</span>
+                    </h3>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Provisions a Staff Admin or promotes an existing user with wholesale discount applied.
+                    </p>
+                  </div>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!newStaffUsername.trim()) return;
+                      setIsCreatingStaff(true);
+                      soundManager.playPop();
+                      const ok = await onCreateAdmin(newStaffUsername.trim(), newStaffPassword.trim() || 'admin123');
+                      setIsCreatingStaff(false);
+                      if (ok) {
+                        soundManager.playSuccessChime();
+                        setNewStaffUsername('');
+                      }
+                    }}
+                    className="space-y-3 text-xs"
+                  >
+                    <div>
+                      <label className="block text-slate-400 font-bold mb-1">Staff Username</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. staff_mika"
+                        value={newStaffUsername}
+                        onChange={(e) => setNewStaffUsername(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-slate-100 font-bold focus:border-amber-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 font-bold mb-1">Initial Key / Note</label>
+                      <input
+                        type="text"
+                        value={newStaffPassword}
+                        onChange={(e) => setNewStaffPassword(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-slate-200 font-mono focus:border-amber-500 focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={isCreatingStaff || newStaffUsername.trim().length < 3}
+                      className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl transition cursor-pointer disabled:opacity-45"
+                    >
+                      {isCreatingStaff ? 'Provisioning...' : 'Create / Promote Staff Admin'}
+                    </button>
+                  </form>
+                </div>
+              )}
+            </div>
+
+            {/* Members Directory */}
+            <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+                <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
+                  <Users className="w-4 h-4 text-cyan-400" />
+                  <span>Registered Members ({users.length})</span>
+                </h3>
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Search username, role, ID..."
+                    value={memberListSearch}
+                    onChange={(e) => setMemberListSearch(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 pl-8 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-pink-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                {[
+                  { id: 'all', label: 'All', count: users.length },
+                  { id: 'online', label: 'Online', count: onlineTotal },
+                  { id: 'offline', label: 'Offline', count: offlineTotal },
+                  { id: 'admins', label: 'Admins', count: adminsTotal },
+                  { id: 'blocked', label: 'Blocked', count: blockedTotal },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => {
+                      soundManager.playPop();
+                      setMemberStatusTab(f.id as any);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition cursor-pointer tabular-nums ${
+                      memberStatusTab === f.id
+                        ? 'bg-purple-600 text-white border-purple-400'
+                        : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {f.label} ({f.count})
+                  </button>
+                ))}
+              </div>
+
+              {filteredUsers.length === 0 ? (
+                <div className="text-center py-8 text-slate-400 text-xs">
+                  No members match your search filter.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {filteredUsers.map((u) => {
+                    const isProtectedTarget =
+                      !isSuperAdmin &&
+                      (u.role === 'admin' || ['admin', 'owner', 'anon'].includes(u.username.toLowerCase()));
+                    const roleConfirmKey = `role_${u.id}`;
+                    const delConfirmKey = `del_user_${u.id}`;
+                    const isSuperUserRow = ['anon', 'owner'].includes(u.username.toLowerCase());
+
+                    return (
+                      <div
+                        key={u.id}
+                        className={`p-4 rounded-2xl border transition space-y-3 ${
+                          effectiveSelectedUserId === u.id
+                            ? 'bg-pink-950/25 border-pink-500/60'
+                            : 'bg-slate-950/75 border-slate-800 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onPreviewUser?.({
+                                  username: u.username,
+                                  avatarChibi: u.avatarChibi || 'neko',
+                                  role: u.role,
+                                })
+                              }
+                              title={`Preview @${u.username}`}
+                              className="rounded-full hover:scale-105 transition cursor-pointer shrink-0"
+                            >
+                              <ChibiAvatar type={u.avatarChibi || 'neko'} size="sm" />
+                            </button>
+                            <div className="min-w-0">
+                              <div className="font-black text-white text-sm truncate flex items-center gap-1.5">
+                                <span>@{u.username}</span>
+                                {isSuperUserRow && (
+                                  <span className="text-[9px] font-black text-amber-300 uppercase bg-amber-500/15 px-1.5 py-0.5 rounded border border-amber-500/30">
+                                    Owner
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[10px] text-slate-500 font-mono truncate block">{u.id}</span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col items-end gap-1 shrink-0 tabular-nums">
+                            <div className="flex items-center gap-1">
+                              <span
+                                className={`text-[10px] font-extrabold px-2 py-0.5 rounded-lg uppercase border ${
+                                  u.role === 'admin'
+                                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                                    : 'bg-purple-500/15 text-purple-300 border-purple-500/35'
+                                }`}
+                              >
+                                {u.role}
+                              </span>
+                              {u.isBlocked && (
+                                <span className="bg-rose-500/20 text-rose-300 text-[10px] font-bold px-2 py-0.5 rounded-lg border border-rose-500/30">
+                                  Blocked
+                                </span>
+                              )}
+                            </div>
+                            <span
+                              className={`text-[10px] font-bold ${
+                                u.activity.isOnline ? 'text-emerald-400' : 'text-slate-500'
+                              }`}
+                            >
+                              {u.activity.isOnline ? 'Online' : u.activity.timeAgoText}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 bg-slate-900/90 p-2.5 rounded-xl border border-slate-800 text-center font-mono tabular-nums">
+                          <div>
+                            <span className="text-[9px] uppercase font-bold text-slate-400 block">Balance</span>
+                            <span className="text-xs font-black text-emerald-400">
+                              ₱{(u.balance || 0).toFixed(2)}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[9px] uppercase font-bold text-slate-400 block">Orders</span>
+                            <span className="text-xs font-bold text-slate-200">{u.totalOrders || 0}</span>
+                          </div>
+                          <div>
+                            <span className="text-[9px] uppercase font-bold text-slate-400 block">Spent</span>
+                            <span className="text-xs font-bold text-pink-400">
+                              ₱{(u.totalSpent || 0).toFixed(2)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800/80">
+                          {isProtectedTarget ? (
+                            <div className="w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-slate-900 border border-slate-800 rounded-xl text-[10px] text-amber-400 font-bold">
+                              <Lock className="w-3.5 h-3.5" />
+                              <span>Admin Account Protected</span>
+                            </div>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedUserId(u.id);
+                                  soundManager.playPop();
+                                  document
+                                    .getElementById('balance-adjustment-section')
+                                    ?.scrollIntoView({ behavior: 'smooth' });
+                                }}
+                                className="flex-1 min-w-[110px] py-1.5 px-2.5 bg-pink-600 hover:bg-pink-500 text-white rounded-xl text-[11px] font-extrabold transition flex items-center justify-center gap-1 cursor-pointer"
+                              >
+                                <Zap className="w-3 h-3" />
+                                <span>Adjust Balance</span>
+                              </button>
+
+                              {isSuperAdmin && onChangeUserRole && u.username.toLowerCase() !== 'anon' && (
+                                confirmActionKey === roleConfirmKey ? (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const newRole = u.role === 'admin' ? 'user' : 'admin';
+                                        setConfirmActionKey(null);
+                                        onChangeUserRole(u.id, newRole);
+                                      }}
+                                      className="py-1.5 px-2 bg-amber-500 text-slate-950 rounded-xl text-[10px] font-black cursor-pointer"
+                                    >
+                                      Confirm {u.role === 'admin' ? 'Demote' : 'Promote'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmActionKey(null)}
+                                      className="py-1.5 px-2 bg-slate-800 text-slate-300 rounded-xl text-[10px] cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmActionKey(roleConfirmKey)}
+                                    className={`py-1.5 px-2.5 rounded-xl text-[10px] font-bold border transition cursor-pointer flex items-center gap-1 ${
+                                      u.role === 'admin'
+                                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                        : 'bg-slate-800 text-slate-300 border-slate-700 hover:text-white'
+                                    }`}
+                                  >
+                                    <UserCheck className="w-3 h-3" />
+                                    <span>{u.role === 'admin' ? 'Set User' : 'Set Admin'}</span>
+                                  </button>
+                                )
+                              )}
+
+                              {u.username.toLowerCase() !== 'anon' && (
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleBlockUser(u.id, !u.isBlocked)}
+                                  className={`py-1.5 px-2.5 rounded-xl text-[10px] font-bold border transition cursor-pointer flex items-center gap-1 ${
+                                    u.isBlocked
+                                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
+                                      : 'bg-rose-500/20 text-rose-300 border-rose-500/35'
+                                  }`}
+                                >
+                                  {u.isBlocked ? (
+                                    <>
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      <span>Unblock</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <UserX className="w-3 h-3" />
+                                      <span>Block</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
+
+                              {isAnonOwner && onDeleteUser && u.username.toLowerCase() !== 'anon' && (
+                                confirmActionKey === delConfirmKey ? (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setConfirmActionKey(null);
+                                        onDeleteUser(u.id);
+                                      }}
+                                      className="py-1.5 px-2 bg-rose-600 text-white rounded-xl text-[10px] font-black cursor-pointer"
+                                    >
+                                      Confirm Delete
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmActionKey(null)}
+                                      className="py-1.5 px-2 bg-slate-800 text-slate-300 rounded-xl text-[10px] cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmActionKey(delConfirmKey)}
+                                    className="py-1.5 px-2.5 rounded-xl text-[10px] font-bold border border-rose-500/40 bg-rose-500/15 text-rose-300 hover:bg-rose-600 hover:text-white transition cursor-pointer flex items-center gap-1"
+                                    title="Delete User Permanently (@anon only)"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Delete</span>
+                                  </button>
+                                )
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
-      {/* TAB 3: SERVICES MANAGER */}
-      {activeAdminTab === 'services' && (() => {
+      {/* ==========================================
+          TAB 4: SERVICES MANAGER (SUPER ADMIN)
+         ========================================== */}
+      {activeAdminTab === 'services' && isSuperAdmin && (() => {
         const filteredAdminServices = services.filter((s) => {
+          if (serviceStatusFilter === 'active' && !s.isActive) return false;
+          if (serviceStatusFilter === 'paused' && s.isActive) return false;
           if (!adminServiceSearch.trim()) return true;
           const q = adminServiceSearch.toLowerCase();
           return (
             s.name.toLowerCase().includes(q) ||
             s.category.toLowerCase().includes(q) ||
+            s.platform.toLowerCase().includes(q) ||
             String(s.id).includes(q)
           );
         });
-
         const displayedAdminServices = filteredAdminServices.slice(0, visibleServicesCount);
 
         return (
           <div className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 space-y-4">
-                <h3 className="text-sm font-black text-white uppercase tracking-wider">Add Custom SMM Service</h3>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              {/* Create Service */}
+              <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-4">
+                <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
+                  <Plus className="w-4 h-4 text-pink-400" />
+                  <span>Add Custom Service</span>
+                </h3>
                 <form onSubmit={handleCreateService} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <input
                     type="text"
                     placeholder="Service Name"
                     value={servName}
                     onChange={(e) => setServName(e.target.value)}
-                    className="bg-slate-800 border border-slate-700 rounded-xl p-3 text-slate-100"
+                    className="sm:col-span-2 bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100"
                   />
                   <input
                     type="text"
                     placeholder="Category"
                     value={servCat}
                     onChange={(e) => setServCat(e.target.value)}
-                    className="bg-slate-800 border border-slate-700 rounded-xl p-3 text-slate-100"
+                    className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100"
                   />
+                  <select
+                    value={servPlatform}
+                    onChange={(e) => setServPlatform(e.target.value as Platform)}
+                    className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 capitalize"
+                  >
+                    {PLATFORMS.map((plat) => (
+                      <option key={plat} value={plat}>
+                        {plat}
+                      </option>
+                    ))}
+                  </select>
                   <input
                     type="number"
-                    placeholder="Rate per 1k (PHP)"
+                    step="0.01"
+                    min="0.01"
+                    placeholder="Rate per 1k (₱)"
                     value={servRate}
                     onChange={(e) => setServRate(e.target.value === '' ? '' : Number(e.target.value))}
-                    className="bg-slate-800 border border-slate-700 rounded-xl p-3 text-slate-100 font-mono"
+                    className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 font-mono tabular-nums"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="Min"
+                      value={servMin}
+                      onChange={(e) => setServMin(e.target.value === '' ? '' : Number(e.target.value))}
+                      className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 font-mono tabular-nums"
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="Max"
+                      value={servMax}
+                      onChange={(e) => setServMax(e.target.value === '' ? '' : Number(e.target.value))}
+                      className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 font-mono tabular-nums"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Service description (optional)"
+                    value={servDesc}
+                    onChange={(e) => setServDesc(e.target.value)}
+                    className="sm:col-span-2 bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100"
                   />
                   <button
                     type="submit"
-                    className="py-3 bg-pink-500 hover:bg-pink-400 text-white font-extrabold rounded-xl transition cursor-pointer"
+                    disabled={!servName.trim() || !servRate}
+                    className="sm:col-span-2 py-2.5 bg-pink-600 hover:bg-pink-500 text-white font-extrabold rounded-xl transition cursor-pointer disabled:opacity-45"
                   >
                     Create Service
                   </button>
                 </form>
               </div>
 
+              {/* Bulk Price Multiplier */}
               {onBulkUpdatePrices && (
-                <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 space-y-4">
-                  <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
-                    <DollarSign className="w-4 h-4 text-emerald-400" />
-                    <span>Bulk Price Multiplier</span>
-                  </h3>
-                  <p className="text-xs text-slate-400">Multiply ALL service rates globally (e.g. enter 1.1 for a +10% price increase, or 0.9 for 10% discount).</p>
-                  <div className="flex gap-2 text-xs">
+                <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-4 flex flex-col justify-between">
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
+                      <DollarSign className="w-4 h-4 text-emerald-400" />
+                      <span>Global Bulk Price Multiplier</span>
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      Multiply all {services.length} service rates at once. Use 1.1 for +10% or 0.9 for -10%.
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { label: '-10% (0.9x)', val: 0.9 },
+                        { label: '+5% (1.05x)', val: 1.05 },
+                        { label: '+10% (1.1x)', val: 1.1 },
+                        { label: '+25% (1.25x)', val: 1.25 },
+                      ].map((p) => (
+                        <button
+                          key={p.val}
+                          type="button"
+                          onClick={() => setBulkMultiplier(p.val)}
+                          className={`px-2.5 py-1.5 rounded-xl text-[11px] font-mono font-bold border cursor-pointer ${
+                            Number(bulkMultiplier) === p.val
+                              ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 text-xs">
                     <input
                       type="number"
-                      step="0.05"
+                      step="0.01"
+                      min="0.05"
                       value={bulkMultiplier}
                       onChange={(e) => setBulkMultiplier(e.target.value === '' ? '' : Number(e.target.value))}
-                      className="bg-slate-800 border border-slate-700 rounded-xl p-3 text-slate-100 font-mono flex-1"
-                      placeholder="e.g. 1.2"
+                      className="bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-slate-100 font-mono tabular-nums flex-1"
                     />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const mult = typeof bulkMultiplier === 'number' ? bulkMultiplier : parseFloat(String(bulkMultiplier)) || 1;
-                        if (confirm(`Apply ${mult}x price multiplier to all ${services.length} services?`)) {
-                          onBulkUpdatePrices(mult);
-                        }
-                      }}
-                      className="px-5 py-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black rounded-xl transition cursor-pointer"
-                    >
-                      Apply Multiplier
-                    </button>
+                    {confirmActionKey === 'bulk_price' ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const mult = Number(bulkMultiplier) || 1;
+                            setConfirmActionKey(null);
+                            onBulkUpdatePrices(mult);
+                          }}
+                          className="px-4 py-2.5 bg-emerald-500 text-slate-950 font-black rounded-xl cursor-pointer"
+                        >
+                          Confirm {Number(bulkMultiplier) || 1}x
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmActionKey(null)}
+                          className="px-3 py-2.5 bg-slate-800 text-slate-300 rounded-xl cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmActionKey('bulk_price')}
+                        className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black rounded-xl transition cursor-pointer"
+                      >
+                        Apply Multiplier
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
             </div>
 
-            <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 space-y-4">
+            {/* Services Table */}
+            <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-black text-white uppercase tracking-wider">All Services ({services.length})</h3>
-                  <p className="text-[11px] text-slate-400">Showing {displayedAdminServices.length} of {filteredAdminServices.length} loaded services</p>
+                  <h3 className="text-sm font-black text-white uppercase tracking-wider">
+                    Service Catalog ({services.length})
+                  </h3>
+                  <p className="text-[11px] text-slate-400 tabular-nums">
+                    Showing {displayedAdminServices.length} of {filteredAdminServices.length} matching services
+                  </p>
                 </div>
-                <div className="relative w-full sm:w-64">
-                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    placeholder="Search ID, name, category..."
-                    value={adminServiceSearch}
-                    onChange={(e) => {
-                      setAdminServiceSearch(e.target.value);
-                      setVisibleServicesCount(10);
-                    }}
-                    className="w-full bg-slate-800/90 border border-slate-700/80 rounded-xl pl-8 pr-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-pink-500"
-                  />
+                <div className="flex items-center gap-2 flex-wrap">
+                  {(['all', 'active', 'paused'] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => {
+                        setServiceStatusFilter(f);
+                        setVisibleServicesCount(10);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-bold capitalize border cursor-pointer ${
+                        serviceStatusFilter === f
+                          ? 'bg-purple-600 text-white border-purple-400'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {f}
+                    </button>
+                  ))}
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="Search ID, name, category..."
+                      value={adminServiceSearch}
+                      onChange={(e) => {
+                        setAdminServiceSearch(e.target.value);
+                        setVisibleServicesCount(10);
+                      }}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-8 pr-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-pink-500"
+                    />
+                  </div>
                 </div>
               </div>
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs text-slate-300">
-                  <thead className="bg-slate-800 text-slate-400 font-bold uppercase border-b border-slate-700">
+                  <thead className="bg-slate-950 text-slate-400 font-bold uppercase border-b border-slate-800">
                     <tr>
                       <th className="p-3">ID</th>
-                      <th className="p-3">Service Name</th>
-                      <th className="p-3">Category</th>
+                      <th className="p-3">Service</th>
+                      <th className="p-3">Platform / Category</th>
                       <th className="p-3">Rate / 1k</th>
+                      <th className="p-3">Min – Max</th>
                       <th className="p-3">Status</th>
                       <th className="p-3 text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800">
-                    {displayedAdminServices.map((s) => (
-                      <tr key={s.id} className="hover:bg-slate-800/40">
-                        <td className="p-3 font-mono font-bold text-pink-400">#{s.id}</td>
-                        <td className="p-3 font-bold text-slate-100">{s.name}</td>
-                        <td className="p-3 text-slate-400">{s.category}</td>
-                        <td className="p-3 font-black text-emerald-400 font-mono">₱{s.ratePer1000.toFixed(2)}</td>
-                        <td className="p-3">
-                          <span className="bg-emerald-500/20 text-emerald-300 text-[10px] font-bold px-2 py-0.5 rounded border border-emerald-500/30">
-                            Active
-                          </span>
-                        </td>
-                        <td className="p-3 text-right">
-                          {onDeleteService && (
-                            <button
-                              onClick={() => {
-                                if (confirm(`Delete service #${s.id} (${s.name})?`)) {
-                                  onDeleteService(s.id);
+                  <tbody className="divide-y divide-slate-800/80 tabular-nums">
+                    {displayedAdminServices.map((s) => {
+                      const isEditing = editingServiceId === s.id && editServiceDraft;
+                      const delKey = `del_srv_${s.id}`;
+
+                      if (isEditing && editServiceDraft) {
+                        return (
+                          <tr key={s.id} className="bg-purple-950/20">
+                            <td className="p-3 font-mono font-bold text-pink-400">#{s.id}</td>
+                            <td className="p-3">
+                              <input
+                                type="text"
+                                value={editServiceDraft.name}
+                                onChange={(e) =>
+                                  setEditServiceDraft({ ...editServiceDraft, name: e.target.value })
                                 }
-                              }}
-                              className="p-1.5 bg-rose-500/20 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/40 rounded-xl font-bold transition cursor-pointer"
-                              title="Delete Service"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                                className="w-full bg-slate-950 border border-purple-500/40 rounded-lg px-2 py-1 text-xs text-white"
+                              />
+                            </td>
+                            <td className="p-3 space-y-1">
+                              <select
+                                value={editServiceDraft.platform}
+                                onChange={(e) =>
+                                  setEditServiceDraft({
+                                    ...editServiceDraft,
+                                    platform: e.target.value as Platform,
+                                  })
+                                }
+                                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-200 capitalize"
+                              >
+                                {PLATFORMS.map((p) => (
+                                  <option key={p} value={p}>
+                                    {p}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="text"
+                                value={editServiceDraft.category}
+                                onChange={(e) =>
+                                  setEditServiceDraft({ ...editServiceDraft, category: e.target.value })
+                                }
+                                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-300"
+                              />
+                            </td>
+                            <td className="p-3">
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={editServiceDraft.ratePer1000}
+                                onChange={(e) =>
+                                  setEditServiceDraft({ ...editServiceDraft, ratePer1000: e.target.value })
+                                }
+                                className="w-24 bg-slate-950 border border-emerald-500/40 rounded-lg px-2 py-1 text-xs text-emerald-300 font-mono"
+                              />
+                            </td>
+                            <td className="p-3">
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  value={editServiceDraft.min}
+                                  onChange={(e) =>
+                                    setEditServiceDraft({ ...editServiceDraft, min: e.target.value })
+                                  }
+                                  className="w-16 bg-slate-950 border border-slate-700 rounded-lg px-1.5 py-1 text-[11px] font-mono"
+                                />
+                                <span>-</span>
+                                <input
+                                  type="number"
+                                  value={editServiceDraft.max}
+                                  onChange={(e) =>
+                                    setEditServiceDraft({ ...editServiceDraft, max: e.target.value })
+                                  }
+                                  className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-1.5 py-1 text-[11px] font-mono"
+                                />
+                              </div>
+                            </td>
+                            <td className="p-3">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditServiceDraft({
+                                    ...editServiceDraft,
+                                    isActive: !editServiceDraft.isActive,
+                                  })
+                                }
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                                  editServiceDraft.isActive
+                                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                                }`}
+                              >
+                                {editServiceDraft.isActive ? 'Active' : 'Paused'}
+                              </button>
+                            </td>
+                            <td className="p-3 text-right">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={isSavingServiceEdit}
+                                  onClick={() => saveEditService(s.id)}
+                                  className="px-2.5 py-1 bg-emerald-500 text-slate-950 rounded-lg font-black text-[11px] cursor-pointer"
+                                >
+                                  {isSavingServiceEdit ? 'Saving...' : 'Save'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingServiceId(null);
+                                    setEditServiceDraft(null);
+                                  }}
+                                  className="px-2 py-1 bg-slate-800 text-slate-300 rounded-lg text-[11px] cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      }
+
+                      return (
+                        <tr key={s.id} className="hover:bg-slate-800/40">
+                          <td className="p-3 font-mono font-bold text-pink-400">#{s.id}</td>
+                          <td className="p-3 font-bold text-slate-100 max-w-xs truncate">{s.name}</td>
+                          <td className="p-3 text-slate-400">
+                            <span className="capitalize text-slate-200 font-semibold">{s.platform}</span>
+                            <span className="text-slate-500"> · {s.category}</span>
+                          </td>
+                          <td className="p-3 font-black text-emerald-400 font-mono">
+                            ₱{s.ratePer1000.toFixed(2)}
+                          </td>
+                          <td className="p-3 font-mono text-[11px] text-slate-400">
+                            {s.min.toLocaleString()} – {s.max.toLocaleString()}
+                          </td>
+                          <td className="p-3">
+                            {onUpdateService ? (
+                              <button
+                                type="button"
+                                onClick={() => onUpdateService(s.id, { isActive: !s.isActive })}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                                  s.isActive
+                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                                }`}
+                              >
+                                <Power className="w-2.5 h-2.5" />
+                                <span>{s.isActive ? 'Active' : 'Paused'}</span>
+                              </button>
+                            ) : (
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-lg border ${
+                                  s.isActive
+                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                                }`}
+                              >
+                                {s.isActive ? 'Active' : 'Paused'}
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-3 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              {onUpdateService && (
+                                <button
+                                  type="button"
+                                  onClick={() => startEditService(s)}
+                                  className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg cursor-pointer"
+                                  title="Edit Service"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {onDeleteService && (
+                                confirmActionKey === delKey ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setConfirmActionKey(null);
+                                        onDeleteService(s.id);
+                                      }}
+                                      className="px-2 py-1 bg-rose-600 text-white rounded-lg text-[10px] font-black cursor-pointer"
+                                    >
+                                      Confirm
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmActionKey(null)}
+                                      className="px-2 py-1 bg-slate-800 text-slate-300 rounded-lg text-[10px] cursor-pointer"
+                                    >
+                                      No
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmActionKey(delKey)}
+                                    className="p-1.5 bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/35 rounded-lg transition cursor-pointer"
+                                    title="Delete Service"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                     {displayedAdminServices.length === 0 && (
                       <tr>
-                        <td colSpan={6} className="text-center py-8 text-slate-500 font-medium">
-                          No services found matching "{adminServiceSearch}"
+                        <td colSpan={7} className="text-center py-8 text-slate-500">
+                          No services found matching your filter.
                         </td>
                       </tr>
                     )}
@@ -2083,10 +2568,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </table>
               </div>
 
-              {/* 10 by 10 Load More Controls */}
               {visibleServicesCount < filteredAdminServices.length && (
-                <div className="pt-4 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3">
-                  <span className="text-xs text-slate-400 font-semibold">
+                <div className="pt-3 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3">
+                  <span className="text-xs text-slate-400 tabular-nums">
                     Showing {displayedAdminServices.length} of {filteredAdminServices.length} services
                   </span>
                   <div className="flex items-center gap-2">
@@ -2096,10 +2580,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         soundManager.playPop();
                         setVisibleServicesCount((prev) => prev + 10);
                       }}
-                      className="px-5 py-2.5 bg-gradient-to-r from-pink-500 to-purple-600 hover:from-pink-400 hover:to-purple-500 text-white text-xs font-bold rounded-xl shadow-lg shadow-pink-500/20 transition cursor-pointer flex items-center gap-1.5"
+                      className="px-4 py-2 bg-pink-600 hover:bg-pink-500 text-white text-xs font-bold rounded-xl cursor-pointer"
                     >
-                      <Layers className="w-3.5 h-3.5" />
-                      <span>Load More Services (+10)</span>
+                      Load More (+10)
                     </button>
                     <button
                       type="button"
@@ -2107,7 +2590,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         soundManager.playPop();
                         setVisibleServicesCount(filteredAdminServices.length);
                       }}
-                      className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold rounded-xl transition cursor-pointer"
+                      className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold rounded-xl cursor-pointer"
                     >
                       Show All ({filteredAdminServices.length})
                     </button>
@@ -2119,658 +2602,1037 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         );
       })()}
 
-      {/* TAB 4: USERS & BALANCES */}
-      {activeAdminTab === 'users' && (() => {
-        const currentSelectedUser = users.find((u) => u.id === selectedUserId) || users[0];
-        const effectiveSelectedUserId = selectedUserId || (users[0]?.id || '');
-        const currentBal = currentSelectedUser ? (currentSelectedUser.balance || 0) : 0;
-        const numericAmount = Math.abs(Number(adjustAmountInput) || 0);
-        const projectedBal = balanceAction === 'add' ? currentBal + numericAmount : Math.max(0, currentBal - numericAmount);
-
-        // Calculate member activity statuses based on real activity timestamps
-        const getMemberActivity = (memberUser: any) => {
-          const isSelf = currentUser && currentUser.id === memberUser.id;
-          if (isSelf) {
-            return { isOnline: true, statusText: 'Active Online', timeAgoText: 'Active now (You)', minutesAgo: 0 };
-          }
-
-          const rawLastActive = memberUser.lastActive || memberUser.createdAt;
-          if (!rawLastActive) {
-            return { isOnline: false, statusText: 'Offline', timeAgoText: 'Offline', minutesAgo: 99999 };
-          }
-
-          const lastActiveMs = new Date(rawLastActive).getTime();
-          if (isNaN(lastActiveMs) || lastActiveMs <= 0) {
-            return { isOnline: false, statusText: 'Offline', timeAgoText: 'Offline', minutesAgo: 99999 };
-          }
-
-          const diffMs = Math.max(0, nowTime - lastActiveMs);
-          const totalMinutes = Math.floor(diffMs / 60000);
-
-          // If active in last 3 minutes -> Online
-          if (totalMinutes < 3) {
-            const timeAgoText = totalMinutes <= 0 ? 'Active now' : `${totalMinutes} min${totalMinutes === 1 ? '' : 's'} ago`;
-            return { isOnline: true, statusText: 'Active Online', timeAgoText, minutesAgo: totalMinutes };
-          } else if (totalMinutes < 60) {
-            return { isOnline: false, statusText: 'Offline', timeAgoText: `${totalMinutes} mins ago`, minutesAgo: totalMinutes };
-          } else if (totalMinutes < 1440) {
-            const hrs = Math.floor(totalMinutes / 60);
-            return { isOnline: false, statusText: 'Offline', timeAgoText: `${hrs} ${hrs === 1 ? 'hr' : 'hrs'} ago`, minutesAgo: totalMinutes };
-          } else {
-            const days = Math.floor(totalMinutes / 1440);
-            return { isOnline: false, statusText: 'Offline', timeAgoText: `${days} ${days === 1 ? 'day' : 'days'} ago`, minutesAgo: totalMinutes };
-          }
-        };
-
-        const usersWithActivity = users.map((u) => ({
-          ...u,
-          activity: getMemberActivity(u)
-        }));
-
-        const onlineCount = usersWithActivity.filter(u => u.activity.isOnline).length;
-        const offlineCount = usersWithActivity.filter(u => !u.activity.isOnline).length;
-
-        const filteredUsers = usersWithActivity.filter((u) => {
-          if (memberStatusTab === 'online' && !u.activity.isOnline) return false;
-          if (memberStatusTab === 'offline' && u.activity.isOnline) return false;
-
-          if (!memberListSearch.trim()) return true;
-          const q = memberListSearch.toLowerCase();
-          return u.username.toLowerCase().includes(q) || u.role.toLowerCase().includes(q) || u.id.toLowerCase().includes(q);
-        });
-
-        return (
-          <div className="space-y-6">
-            {/* Balance Adjustment Control Box */}
-            <div id="balance-adjustment-section" className="bg-slate-900/90 border border-purple-900/40 rounded-3xl p-5 sm:p-6 space-y-5 shadow-2xl relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-48 h-48 bg-pink-500/10 rounded-full blur-3xl pointer-events-none" />
-
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+      {/* ==========================================
+          TAB 5: API PROVIDERS (SUPER ADMIN)
+         ========================================== */}
+      {activeAdminTab === 'providers' && isSuperAdmin && (
+        <div className="space-y-6">
+          {syncStatusBanner && (
+            <div
+              className={`p-4 rounded-2xl border text-xs flex items-center justify-between gap-3 ${
+                syncStatusBanner.type === 'success'
+                  ? 'bg-emerald-950/70 border-emerald-500/45 text-emerald-200'
+                  : syncStatusBanner.type === 'error'
+                  ? 'bg-rose-950/70 border-rose-500/45 text-rose-200'
+                  : 'bg-cyan-950/70 border-cyan-500/45 text-cyan-200'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                {syncStatusBanner.type === 'success' ? (
+                  <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0" />
+                )}
                 <div>
-                  <div className="flex items-center gap-2">
-                    <Wallet className="w-4 h-4 text-emerald-400" />
-                    <h3 className="text-sm font-black text-white uppercase tracking-wider">
-                      Member Balance Management
-                    </h3>
-                  </div>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    Add funds or deduct balance directly for any registered member with live calculation preview.
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5 text-xs font-mono bg-slate-800/80 px-3 py-1.5 rounded-xl border border-slate-700/60 self-start sm:self-auto">
-                  <span className="text-slate-400">Total Members:</span>
-                  <strong className="text-white font-bold">{users.length}</strong>
+                  <div className="font-bold">{syncStatusBanner.message}</div>
+                  {syncStatusBanner.balance !== undefined && (
+                    <div className="font-mono text-[11px] opacity-90 mt-0.5 tabular-nums">
+                      Live Balance: {syncStatusBanner.currency || 'USD'} {syncStatusBanner.balance}
+                    </div>
+                  )}
                 </div>
               </div>
-
-              <form onSubmit={handleAdjustBalance} className="space-y-4 text-xs">
-                {/* Selected Member Targeted Banner */}
-                {currentSelectedUser ? (
-                  <div className="bg-slate-950/80 border border-pink-500/30 p-4 rounded-2xl flex flex-wrap items-center justify-between gap-3 shadow-lg">
-                    <div className="flex items-center gap-3">
-                      <ChibiAvatar type={currentSelectedUser.avatarChibi || 'cat'} size="sm" />
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-extrabold text-white text-sm">@{currentSelectedUser.username}</span>
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase border ${
-                            currentSelectedUser.role === 'admin'
-                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-                              : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30'
-                          }`}>
-                            {currentSelectedUser.role}
-                          </span>
-                          {currentSelectedUser.isBlocked && (
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase bg-rose-500/20 text-rose-300 border border-rose-500/30">
-                              Blocked
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-400 mt-0.5">
-                          Orders: <strong className="text-slate-200">{currentSelectedUser.totalOrders || 0}</strong> • Total Spent: <strong className="text-pink-300">₱{(currentSelectedUser.totalSpent || 0).toFixed(2)}</strong>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="text-right bg-slate-900/90 px-3.5 py-2 rounded-xl border border-slate-800">
-                      <span className="text-[10px] text-slate-400 block font-bold uppercase tracking-wider">Current Balance</span>
-                      <span className="text-base font-black text-emerald-400 font-mono">₱{(currentSelectedUser.balance || 0).toFixed(2)}</span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="bg-slate-950/60 border border-dashed border-slate-800 p-4 rounded-2xl text-center text-slate-400 text-xs">
-                    💡 <strong className="text-slate-200">Select a Member:</strong> Click <span className="text-pink-400 font-bold">"Adjust Balance"</span> on any member card in the grid below to target a member.
-                  </div>
-                )}
-
-                {/* Balance restriction check for staff admins */}
-                {!isOwnerOrAnon && currentSelectedUser && (currentSelectedUser.role === 'admin' || ['admin', 'owner', 'anon'].includes(currentSelectedUser.username.toLowerCase())) ? (
-                  <div className="bg-rose-500/10 border border-rose-500/30 rounded-2xl p-6 text-center space-y-3.5 shadow-inner">
-                    <Lock className="w-8 h-8 text-rose-400 mx-auto animate-bounce" />
-                    <div>
-                      <h4 className="text-sm font-black text-rose-300 uppercase tracking-wider font-mono">Balance Adjustment Restricted</h4>
-                      <p className="text-xs text-slate-300 mt-1 max-w-md mx-auto leading-relaxed">
-                        Hindi ka pwedeng mag-adjust ng balance ng iba pang administrator account bilang Staff Admin. Ang feature na ito ay para lamang sa Super Administrators (@anon / @owner).
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    {/* Step 2: Add or Deduct Action Selector */}
-                    <div className="space-y-1.5">
-                      <label className="block text-slate-300 font-extrabold">Adjustment Type</label>
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBalanceAction('add');
-                            soundManager.playPop();
-                          }}
-                          className={`py-3 px-4 rounded-2xl font-black text-xs transition flex items-center justify-center gap-2 cursor-pointer border ${
-                            balanceAction === 'add'
-                              ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white border-emerald-400 shadow-lg shadow-emerald-600/30'
-                              : 'bg-slate-800/80 text-slate-400 border-slate-700 hover:bg-slate-800 hover:text-slate-200'
-                          }`}
-                        >
-                          <Plus className="w-4 h-4" />
-                          <span>➕ Add Balance</span>
-                          {balanceAction === 'add' && <CheckCircle2 className="w-3.5 h-3.5 ml-1" />}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBalanceAction('deduct');
-                            soundManager.playPop();
-                          }}
-                          className={`py-3 px-4 rounded-2xl font-black text-xs transition flex items-center justify-center gap-2 cursor-pointer border ${
-                            balanceAction === 'deduct'
-                              ? 'bg-gradient-to-r from-rose-600 to-amber-600 text-white border-rose-400 shadow-lg shadow-rose-600/30'
-                              : 'bg-slate-800/80 text-slate-400 border-slate-700 hover:bg-slate-800 hover:text-slate-200'
-                          }`}
-                        >
-                          <Minus className="w-4 h-4" />
-                          <span>➖ Deduct Balance</span>
-                          {balanceAction === 'deduct' && <CheckCircle2 className="w-3.5 h-3.5 ml-1" />}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Step 3: Amount Input & Quick Preset Buttons */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <label className="text-slate-300 font-extrabold">Amount (PHP)</label>
-                        <span className="text-[11px] text-slate-400 font-mono">
-                          {balanceAction === 'add' ? 'Amount to add (+)' : 'Amount to deduct (-)'}
-                        </span>
-                      </div>
-
-                      <div className="relative">
-                        <span className="absolute left-3.5 top-3.5 font-bold text-slate-400 font-mono text-sm">₱</span>
-                        <input
-                          type="number"
-                          min="0.01"
-                          step="any"
-                          inputMode="decimal"
-                          placeholder="Any amount e.g. 10, 25.50, 100"
-                          value={adjustAmountInput}
-                          onChange={(e) => setAdjustAmountInput(e.target.value === '' ? '' : Number(e.target.value))}
-                          className="w-full bg-slate-800/95 border border-slate-700 rounded-2xl p-3 pl-8 text-slate-100 font-mono text-sm font-bold placeholder-slate-500 focus:border-pink-500 focus:outline-none transition"
-                        />
-                      </div>
-
-                      {/* Preset Quick Chips */}
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {(balanceAction === 'add' ? [50, 100, 250, 500, 1000, 5000] : [50, 100, 250, 500, 1000]).map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => {
-                              setAdjustAmountInput(preset);
-                              soundManager.playPop();
-                            }}
-                            className={`px-3 py-1.5 rounded-xl font-mono text-[11px] font-bold border transition cursor-pointer ${
-                              adjustAmountInput === preset
-                                ? balanceAction === 'add'
-                                  ? 'bg-emerald-500/30 text-emerald-300 border-emerald-500'
-                                  : 'bg-rose-500/30 text-rose-300 border-rose-500'
-                                : 'bg-slate-800/70 text-slate-400 border-slate-700/80 hover:bg-slate-800 hover:text-white'
-                            }`}
-                          >
-                            {balanceAction === 'add' ? `+₱${preset}` : `-₱${preset}`}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Step 4: Live Math Preview Box */}
-                    {currentSelectedUser && numericAmount > 0 && (
-                      <div className="bg-slate-950/90 border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between gap-2 text-xs font-mono">
-                        <div className="text-slate-400">
-                          <span className="text-[10px] block uppercase font-bold text-slate-500">Current</span>
-                          <span className="text-slate-300 font-bold">₱{currentBal.toFixed(2)}</span>
-                        </div>
-
-                        <div className={`font-bold flex items-center gap-1 ${
-                          balanceAction === 'add' ? 'text-emerald-400' : 'text-rose-400'
-                        }`}>
-                          {balanceAction === 'add' ? (
-                            <>
-                              <ArrowUpRight className="w-4 h-4" />
-                              <span>+₱{numericAmount.toFixed(2)}</span>
-                            </>
-                          ) : (
-                            <>
-                              <ArrowDownRight className="w-4 h-4" />
-                              <span>-₱{numericAmount.toFixed(2)}</span>
-                            </>
-                          )}
-                        </div>
-
-                        <div className="text-right">
-                          <span className="text-[10px] block uppercase font-bold text-slate-500">New Balance</span>
-                          <span className="text-sm font-black text-cyan-300">₱{projectedBal.toFixed(2)}</span>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Step 5: Submit Action Button */}
-                    <button
-                      type="submit"
-                      disabled={!effectiveSelectedUserId || numericAmount <= 0}
-                      className={`w-full py-3.5 rounded-2xl font-black text-xs transition flex items-center justify-center gap-2 shadow-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                        balanceAction === 'add'
-                          ? 'bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 shadow-emerald-500/25'
-                          : 'bg-gradient-to-r from-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white shadow-rose-600/25'
-                      }`}
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>
-                        {balanceAction === 'add' ? 'Confirm Add' : 'Confirm Deduct'} ₱{numericAmount.toFixed(2)}
-                        {currentSelectedUser ? ` for @${currentSelectedUser.username}` : ''}
-                      </span>
-                    </button>
-                  </>
-                )}
-              </form>
+              <button
+                type="button"
+                onClick={() => setSyncStatusBanner(null)}
+                className="text-slate-300 hover:text-white px-2 py-1 rounded-lg bg-slate-900/70 cursor-pointer"
+              >
+                Close
+              </button>
             </div>
+          )}
 
-            {/* Registered Members List - Responsive Cards Grid */}
-            <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <form
+              onSubmit={handleSaveAndSync}
+              className="lg:col-span-2 bg-slate-900/90 border border-pink-500/30 rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl text-xs"
+            >
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                 <div>
                   <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
-                    <Users className="w-4 h-4 text-cyan-400" />
-                    <span>Registered Members Grid ({users.length})</span>
+                    <LinkIcon className="w-4 h-4 text-pink-400" />
+                    <span>Connect & Sync SMM API v2 Provider</span>
                   </h3>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    View active online members, offline duration minutes ago, and manage account balances directly.
+                    Save provider endpoint, test balance, and import live services with markup.
                   </p>
                 </div>
+                <span className="px-2.5 py-1 bg-pink-500/15 text-pink-300 border border-pink-500/30 rounded-lg text-[10px] font-black uppercase">
+                  API v2
+                </span>
+              </div>
 
-                {/* Member Search filter */}
-                <div className="relative w-full sm:w-64">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-400 font-bold mb-1">Provider Name</label>
                   <input
                     type="text"
-                    placeholder="Search by username or role..."
-                    value={memberListSearch}
-                    onChange={(e) => setMemberListSearch(e.target.value)}
-                    className="w-full bg-slate-800 border border-slate-700/80 rounded-xl py-2 pl-8 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-pink-500 focus:outline-none transition"
+                    placeholder="e.g. Master SMM Provider"
+                    value={provName}
+                    onChange={(e) => setProvName(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 font-bold mb-1">Profit Margin Markup (%)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={provMargin}
+                    onChange={(e) => setProvMargin(e.target.value === '' ? '' : Number(e.target.value))}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 font-mono tabular-nums"
                   />
                 </div>
               </div>
 
-              {/* Online / Offline Quick Filters */}
-              <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundManager.playPop();
-                    setMemberStatusTab('all');
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                    memberStatusTab === 'all'
-                      ? 'bg-purple-600 text-white shadow-md'
-                      : 'bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700'
-                  }`}
-                >
-                  <span>All Members</span>
-                  <span className="bg-slate-950/60 px-1.5 py-0.5 rounded-full text-[10px] font-mono">{users.length}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundManager.playPop();
-                    setMemberStatusTab('online');
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                    memberStatusTab === 'online'
-                      ? 'bg-emerald-600 text-white shadow-md'
-                      : 'bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700'
-                  }`}
-                >
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>Active Online</span>
-                  <span className="bg-slate-950/60 px-1.5 py-0.5 rounded-full text-[10px] font-mono">{onlineCount}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundManager.playPop();
-                    setMemberStatusTab('offline');
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                    memberStatusTab === 'offline'
-                      ? 'bg-slate-700 text-white shadow-md'
-                      : 'bg-slate-800 text-slate-400 hover:text-white hover:bg-slate-700'
-                  }`}
-                >
-                  <Clock className="w-3 h-3 text-slate-400" />
-                  <span>Offline (Minutes Ago)</span>
-                  <span className="bg-slate-950/60 px-1.5 py-0.5 rounded-full text-[10px] font-mono">{offlineCount}</span>
-                </button>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-slate-400 font-bold">API Endpoint URL</label>
+                  {onAddSavedUrl && (
+                    <button
+                      type="button"
+                      onClick={handleSaveCurrentUrl}
+                      className="text-pink-400 hover:text-pink-300 font-bold text-[11px] cursor-pointer"
+                    >
+                      Save URL Preset
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="url"
+                  placeholder="https://example.com/api/v2"
+                  value={provUrl}
+                  onChange={(e) => setProvUrl(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-cyan-300 font-mono"
+                />
               </div>
 
-              {filteredUsers.length === 0 ? (
-                <div className="text-center py-8 text-slate-400 text-xs font-bold">
-                  No members match your search filter.
+              <div>
+                <label className="block text-slate-400 font-bold mb-1">API Secret Key</label>
+                <div className="relative">
+                  <Key className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type={showApiKey ? 'text' : 'password'}
+                    placeholder="Enter provider API key"
+                    value={provKey}
+                    onChange={(e) => setProvKey(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2.5 pl-9 pr-10 text-slate-100 font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowApiKey((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={replaceExisting}
+                  onChange={(e) => setReplaceExisting(e.target.checked)}
+                  className="w-4 h-4 accent-pink-500 rounded"
+                />
+                <span>Replace existing synced services from this provider on sync</span>
+              </label>
+
+              <div className="flex flex-wrap gap-2.5 pt-1">
+                <button
+                  type="submit"
+                  disabled={isSavingAndSyncing}
+                  className="flex-1 min-w-[180px] py-2.5 px-4 bg-gradient-to-r from-pink-500 to-purple-600 hover:brightness-110 text-white font-black rounded-xl transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  <RefreshCw className={`w-4 h-4 ${isSavingAndSyncing ? 'animate-spin' : ''}`} />
+                  <span>{isSavingAndSyncing ? 'Connecting & Syncing...' : 'Save & Sync Services'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isTestingConn}
+                  onClick={handleTestCurrentConnection}
+                  className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-xl border border-slate-700 transition cursor-pointer disabled:opacity-50"
+                >
+                  {isTestingConn ? 'Testing...' : 'Test Key & Balance'}
+                </button>
+              </div>
+            </form>
+
+            {/* Saved Endpoints Presets */}
+            <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-4 text-xs">
+              <h3 className="text-sm font-black text-white uppercase tracking-wider">Saved Endpoints ({savedUrls.length})</h3>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="Preset label (optional)"
+                  value={savedUrlNameInput}
+                  onChange={(e) => setSavedUrlNameInput(e.target.value)}
+                  className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-200"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveCurrentUrl}
+                  disabled={!provUrl.trim()}
+                  className="px-3 py-2 bg-purple-600 hover:bg-purple-500 text-white font-bold rounded-xl cursor-pointer disabled:opacity-45"
+                >
+                  <Save className="w-4 h-4" />
+                </button>
+              </div>
+              {savedUrls.length === 0 ? (
+                <p className="text-slate-500 py-4 text-center">No saved API URL presets yet.</p>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
-                  {filteredUsers.map((u) => (
-                    <div
-                      key={u.id}
-                      className={`p-4 rounded-2xl border transition space-y-3.5 ${
-                        effectiveSelectedUserId === u.id
-                          ? 'bg-pink-950/30 border-pink-500/60 shadow-lg shadow-pink-500/10'
-                          : 'bg-slate-800/60 border-slate-700/70 hover:border-slate-600'
-                      }`}
-                    >
-                      {/* Top Header Row */}
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <ChibiAvatar type={u.avatarChibi || 'cat'} size="sm" />
-                          <div className="min-w-0">
-                            <div className="font-black text-white text-sm truncate flex items-center gap-1.5">
-                              <span>@{u.username}</span>
-                              {['admin', 'anon', 'owner'].includes(u.username.toLowerCase()) && (
-                                <span className="text-[9px] font-black text-pink-400 uppercase bg-pink-500/10 px-1.5 py-0.5 rounded border border-pink-500/20">
-                                  👑 Master
-                                </span>
-                              )}
-                            </div>
-                            <span className="text-[10px] text-slate-400 font-mono truncate block">
-                              ID: {u.id}
-                            </span>
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  {savedUrls.map((ep) => {
+                    const delKey = `del_url_${ep.id}`;
+                    return (
+                      <div
+                        key={ep.id}
+                        className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between gap-2"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSelectSavedUrl(ep)}
+                          className="text-left min-w-0 flex-1 cursor-pointer hover:text-pink-300"
+                        >
+                          <div className="font-bold text-slate-200 truncate">{ep.name}</div>
+                          <div className="text-[10px] font-mono text-slate-500 truncate">
+                            {ep.apiUrl || ep.url}
                           </div>
-                        </div>
-
-                        <div className="flex flex-col items-end gap-1 shrink-0">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase border ${
-                                u.role === 'admin'
-                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                                  : 'bg-purple-500/20 text-purple-300 border-purple-500/40'
-                              }`}
-                            >
-                              {u.role}
-                            </span>
-                            {u.isBlocked ? (
-                              <span className="bg-rose-500/20 text-rose-300 text-[10px] font-bold px-2 py-0.5 rounded-full border border-rose-500/30">
-                                Blocked
-                              </span>
-                            ) : null}
-                          </div>
-
-                          {/* Active Online / Offline Minutes Ago Status Badge */}
-                          {u.activity.isOnline ? (
-                            <span className="bg-emerald-500/20 text-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full border border-emerald-500/40 flex items-center gap-1">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                              <span>Active Online</span>
-                            </span>
-                          ) : (
-                            <span className="bg-slate-900 text-slate-400 text-[10px] font-bold px-2 py-0.5 rounded-full border border-slate-700/80 flex items-center gap-1">
-                              <Clock className="w-2.5 h-2.5 text-slate-400" />
-                              <span>Offline {u.activity.timeAgoText}</span>
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Middle Stats Row */}
-                      <div className="grid grid-cols-3 gap-2 bg-slate-900/80 p-2.5 rounded-xl border border-slate-800/80 text-center font-mono">
-                        <div>
-                          <span className="text-[9px] uppercase font-bold text-slate-400 block">Balance</span>
-                          <span className="text-xs font-black text-emerald-400 truncate block">
-                            ₱{(u.balance || 0).toFixed(2)}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-[9px] uppercase font-bold text-slate-400 block">Orders</span>
-                          <span className="text-xs font-bold text-slate-200 block">
-                            {u.totalOrders || 0}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-[9px] uppercase font-bold text-slate-400 block">Total Spent</span>
-                          <span className="text-xs font-bold text-pink-400 truncate block">
-                            ₱{(u.totalSpent || 0).toFixed(2)}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Bottom Actions Row (Clean Wrap, No Horizontal Scroll) */}
-                      <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-700/40 w-full">
-                        {!isOwnerOrAnon && (u.role === 'admin' || ['admin', 'owner', 'anon'].includes(u.username.toLowerCase())) ? (
-                          <div className="w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-slate-900 border border-slate-800 rounded-xl text-[10px] text-amber-400 font-bold font-mono">
-                            <Lock className="w-3.5 h-3.5" />
-                            <span>Locked (Admin Account Restricted)</span>
-                          </div>
-                        ) : (
-                          <>
+                        </button>
+                        {onDeleteSavedUrl && (
+                          confirmActionKey === delKey ? (
                             <button
                               type="button"
                               onClick={() => {
-                                setSelectedUserId(u.id);
-                                soundManager.playPop();
-                                const section = document.getElementById('balance-adjustment-section');
-                                if (section) {
-                                  section.scrollIntoView({ behavior: 'smooth' });
-                                }
+                                setConfirmActionKey(null);
+                                onDeleteSavedUrl(ep.id);
                               }}
-                              className="flex-1 min-w-[120px] py-1.5 px-2.5 bg-pink-600 hover:bg-pink-500 text-white rounded-xl text-[11px] font-extrabold transition flex items-center justify-center gap-1 cursor-pointer shadow"
+                              className="px-2 py-1 bg-rose-600 text-white rounded-lg text-[10px] font-black cursor-pointer shrink-0"
                             >
-                              <Zap className="w-3 h-3" />
-                              <span>Adjust Balance</span>
+                              Delete
                             </button>
-
-                            {isOwnerOrAnon && onChangeUserRole && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const newRole = u.role === 'admin' ? 'user' : 'admin';
-                                  if (confirm(`Change @${u.username}'s role to ${newRole.toUpperCase()}?`)) {
-                                    onChangeUserRole(u.id, newRole);
-                                  }
-                                }}
-                                className={`py-1.5 px-2.5 rounded-xl text-[10px] font-bold border transition cursor-pointer flex items-center gap-1 ${
-                                  u.role === 'admin'
-                                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30'
-                                    : 'bg-slate-700/60 text-slate-300 border-slate-600 hover:bg-slate-700'
-                                }`}
-                                title="Toggle User Role (Super Admin Only)"
-                              >
-                                <UserCheck className="w-3 h-3" />
-                                <span>{u.role === 'admin' ? 'Set User' : 'Set Admin'}</span>
-                              </button>
-                            )}
-
+                          ) : (
                             <button
                               type="button"
-                              onClick={() => onToggleBlockUser(u.id, !u.isBlocked)}
-                              className={`py-1.5 px-2.5 rounded-xl text-[10px] font-bold border transition cursor-pointer flex items-center gap-1 ${
-                                u.isBlocked
-                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/30'
-                                  : 'bg-rose-500/20 text-rose-300 border-rose-500/30 hover:bg-rose-500/30'
-                              }`}
+                              onClick={() => setConfirmActionKey(delKey)}
+                              className="p-1.5 text-rose-400 hover:bg-rose-500/15 rounded-lg cursor-pointer shrink-0"
                             >
-                              {u.isBlocked ? (
-                                <>
-                                  <CheckCircle2 className="w-3 h-3" />
-                                  <span>Unblock</span>
-                                </>
-                              ) : (
-                                <>
-                                  <UserX className="w-3 h-3" />
-                                  <span>Block</span>
-                                </>
-                              )}
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
-                          </>
-                        )}
-
-                        {/* Delete User Button - Strictly Restricted to @anon */}
-                        {currentUser?.username?.toLowerCase() === 'anon' && onDeleteUser && u.username.toLowerCase() !== 'anon' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              soundManager.playPop();
-                              if (confirm(`⚠️ PERMANENT ACCOUNT DELETION\n\nAre you sure you want to permanently delete user @${u.username} (ID: ${u.id})?\n\nThis cannot be undone.`)) {
-                                onDeleteUser(u.id);
-                              }
-                            }}
-                            className="py-1.5 px-2.5 rounded-xl text-[10px] font-bold border border-rose-500/50 bg-rose-500/20 text-rose-300 hover:bg-rose-600 hover:text-white transition cursor-pointer flex items-center gap-1"
-                            title="Delete User Permanently (@anon Super Admin Only)"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            <span>Delete</span>
-                          </button>
+                          )
                         )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
           </div>
-        );
-      })()}
 
-      {/* TAB 5: ORDERS CONTROL */}
-      {activeAdminTab === 'orders' && (
-        <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 space-y-4">
-          <h3 className="text-sm font-black text-white uppercase tracking-wider">All System Orders ({orders.length})</h3>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-300">
-              <thead className="bg-slate-800 text-slate-400 font-bold uppercase border-b border-slate-700">
-                <tr>
-                  <th className="p-3">Order ID</th>
-                  <th className="p-3">Member</th>
-                  <th className="p-3">Service</th>
-                  <th className="p-3">Quantity</th>
-                  <th className="p-3">Charge</th>
-                  <th className="p-3">Status</th>
-                  <th className="p-3 text-right">Update Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800 font-mono">
-                {orders.map((o) => (
-                  <tr key={o.id} className="hover:bg-slate-800/40">
-                    <td className="p-3 font-bold text-pink-400">#{o.id}</td>
-                    <td className="p-3 text-slate-200 font-bold">{o.username}</td>
-                    <td className="p-3 text-slate-300 max-w-xs truncate">{o.serviceName}</td>
-                    <td className="p-3">{o.quantity.toLocaleString()}</td>
-                    <td className="p-3 text-emerald-400 font-bold">₱{o.charge.toFixed(2)}</td>
-                    <td className="p-3 font-bold text-cyan-300">{o.status}</td>
-                    <td className="p-3 text-right">
-                      <select
-                        value={o.status}
-                        onChange={(e) => onUpdateOrderStatus(o.id, e.target.value as OrderStatus)}
-                        className="bg-slate-800 border border-slate-700 rounded-lg p-1 text-[11px] text-slate-100"
-                      >
-                        <option value="Pending">Pending</option>
-                        <option value="Processing">Processing</option>
-                        <option value="In Progress">In Progress</option>
-                        <option value="Completed">Completed</option>
-                        <option value="Canceled">Canceled & Refund</option>
-                      </select>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+          {/* Connected Providers List */}
+          <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-4">
+            <h3 className="text-sm font-black text-white uppercase tracking-wider">
+              Configured Providers ({providers.length})
+            </h3>
+            {providers.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">No providers linked yet.</p>
+            ) : (
+              <div className="space-y-3">
+                {providers.map((p) => {
+                  const delProvKey = `del_prov_${p.id}`;
+                  return (
+                    <div
+                      key={p.id}
+                      className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-black text-white text-sm">{p.name}</span>
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
+                            {p.status}
+                          </span>
+                          <span className="text-xs font-mono font-bold text-pink-400 tabular-nums">
+                            +{p.marginPercent}% Markup
+                          </span>
+                        </div>
+                        <div className="text-xs font-mono text-slate-400 truncate">{p.apiUrl}</div>
+                        <div className="text-[11px] font-mono text-slate-500 flex items-center gap-3 tabular-nums">
+                          <span>
+                            Balance:{' '}
+                            <strong className="text-emerald-400">
+                              {providerBalances[p.id] || `${p.currency || 'USD'} ${p.cachedBalance || '0.00'}`}
+                            </strong>
+                          </span>
+                          <span>•</span>
+                          <span>{p.totalServicesSynced || 0} synced services</span>
+                        </div>
+                      </div>
 
-      {/* TAB 6: ADMIN ACTIVITY LOGS */}
-      {activeAdminTab === 'logs' && (
-        <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 space-y-4">
-          <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
-            <Lock className="w-4 h-4 text-amber-400" />
-            <span>Admin Activity Audit Logs ({logs.length})</span>
-          </h3>
-
-          <div className="space-y-2 max-h-96 overflow-y-auto pr-1 font-mono text-xs">
-            {logs.map((l) => (
-              <div key={l.id} className="bg-slate-800/60 p-3 rounded-2xl border border-slate-700/50 space-y-1">
-                <div className="flex items-center justify-between text-slate-400">
-                  <span className="font-bold text-amber-300">[{l.adminUsername}] {l.action}</span>
-                  <span className="text-[10px]">{new Date(l.timestamp).toLocaleString()}</span>
-                </div>
-                <div className="text-slate-200">{l.details}</div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          disabled={testingId === p.id}
+                          onClick={() => handleTestProviderRow(p.id, p.apiUrl, p.apiKey)}
+                          className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          {testingId === p.id ? 'Checking...' : 'Check Balance'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={syncingId === p.id}
+                          onClick={() => handleSyncProviderRow(p.id)}
+                          className="px-3 py-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/35 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${syncingId === p.id ? 'animate-spin' : ''}`} />
+                          <span>Resync</span>
+                        </button>
+                        {onDeleteProvider && (
+                          confirmActionKey === delProvKey ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmActionKey(null);
+                                  onDeleteProvider(p.id);
+                                }}
+                                className="px-2.5 py-1.5 bg-rose-600 text-white rounded-xl text-xs font-black cursor-pointer"
+                              >
+                                Confirm Remove
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmActionKey(null)}
+                                className="px-2 py-1.5 bg-slate-800 text-slate-300 rounded-xl text-xs cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmActionKey(delProvKey)}
+                              className="p-2 bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 rounded-xl cursor-pointer"
+                              title="Remove Provider"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            ))}
+            )}
           </div>
         </div>
       )}
 
-      {/* TAB 7: BROADCAST PUSH NOTIFICATIONS */}
-      {activeAdminTab === 'broadcast' && (
-        <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 space-y-4 max-w-xl">
-          <h3 className="text-sm font-black text-white uppercase tracking-wider">Send Global Push Notification</h3>
-          <form onSubmit={handleBroadcast} className="space-y-3 text-xs">
+      {/* ==========================================
+          TAB 6: PLATFORM SETTINGS (SUPER ADMIN)
+         ========================================== */}
+      {activeAdminTab === 'site_config' && isSuperAdmin && (
+        <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-6 shadow-2xl">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-4">
             <div>
-              <label className="block text-slate-300 font-bold mb-1">Notification Title</label>
-              <input
-                type="text"
-                placeholder="e.g. 🎉 20% Extra Bonus on GCash Cash-in!"
-                value={notifTitle}
-                onChange={(e) => setNotifTitle(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl p-3 text-slate-100"
-              />
+              <h2 className="text-lg font-black text-white">Platform Master Settings</h2>
+              <p className="text-xs text-slate-400">
+                Global branding, currency, deposit minimums, toggles, and owner cash-in payment numbers.
+              </p>
             </div>
-            <div>
-              <label className="block text-slate-300 font-bold mb-1">Message Content</label>
-              <textarea
-                rows={3}
-                placeholder="Type push message..."
-                value={notifMsg}
-                onChange={(e) => setNotifMsg(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl p-3 text-slate-100"
-              />
+            <ChibiAvatar type="sakura" size="md" />
+          </div>
+
+          <form onSubmit={handleSaveSiteConfig} className="space-y-5 text-xs">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {/* Branding & Support */}
+              <div className="bg-slate-950/75 p-4 rounded-2xl border border-slate-800 space-y-3">
+                <h3 className="font-extrabold text-slate-200 text-sm flex items-center gap-2">
+                  <Settings className="w-4 h-4 text-purple-400" />
+                  <span>Branding & Support</span>
+                </h3>
+                <div>
+                  <label className="block text-slate-400 font-bold mb-1">Platform Site Name</label>
+                  <input
+                    type="text"
+                    value={cfgName}
+                    onChange={(e) => setCfgName(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-slate-100 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 font-bold mb-1">Tagline / Slogan</label>
+                  <input
+                    type="text"
+                    value={cfgSlogan}
+                    onChange={(e) => setCfgSlogan(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 font-bold mb-1">Announcement Banner</label>
+                  <input
+                    type="text"
+                    value={cfgAnnounce}
+                    onChange={(e) => setCfgAnnounce(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-slate-100"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-slate-400 font-bold mb-1">Support Telegram</label>
+                    <input
+                      type="text"
+                      value={cfgTelegram}
+                      onChange={(e) => setCfgTelegram(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-slate-100 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 font-bold mb-1">Support Email</label>
+                    <input
+                      type="email"
+                      value={cfgEmail}
+                      onChange={(e) => setCfgEmail(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-slate-100 font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Currency, Pricing & Operational Toggles */}
+              <div className="bg-slate-950/75 p-4 rounded-2xl border border-slate-800 space-y-3">
+                <h3 className="font-extrabold text-slate-200 text-sm flex items-center gap-2">
+                  <DollarSign className="w-4 h-4 text-emerald-400" />
+                  <span>Currency, Limits & Operations</span>
+                </h3>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-slate-400 font-bold mb-1">Currency Symbol</label>
+                    <input
+                      type="text"
+                      value={cfgSymbol}
+                      onChange={(e) => setCfgSymbol(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-slate-100 font-mono font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 font-bold mb-1">Currency Code</label>
+                    <input
+                      type="text"
+                      value={cfgCode}
+                      onChange={(e) => setCfgCode(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-slate-100 font-mono font-bold uppercase"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-slate-400 font-bold mb-1">Markup (%)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={cfgMarkup}
+                      onChange={(e) => setCfgMarkup(e.target.value === '' ? '' : Number(e.target.value))}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-slate-100 font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 font-bold mb-1">Min Deposit (₱)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={cfgMinDep}
+                      onChange={(e) => setCfgMinDep(e.target.value === '' ? '' : Number(e.target.value))}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-slate-100 font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 font-bold mb-1">Signup Bonus (₱)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={cfgSignupBal}
+                      onChange={(e) => setCfgSignupBal(e.target.value === '' ? '' : Number(e.target.value))}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-slate-100 font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 pt-1">
+                  <label className="flex items-center justify-between p-3 bg-slate-900 rounded-xl border border-slate-800 cursor-pointer">
+                    <div>
+                      <div className="font-bold text-slate-200">Maintenance Mode</div>
+                      <div className="text-[11px] text-slate-400">Restrict member actions during maintenance</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={cfgMaint}
+                      onChange={(e) => setCfgMaint(e.target.checked)}
+                      className="w-5 h-5 accent-pink-500 rounded cursor-pointer"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between p-3 bg-slate-900 rounded-xl border border-slate-800 cursor-pointer">
+                    <div>
+                      <div className="font-bold text-slate-200">Auto Forward Orders to Provider API</div>
+                      <div className="text-[11px] text-slate-400">Dispatch member orders automatically</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={cfgAutoFwd}
+                      onChange={(e) => setCfgAutoFwd(e.target.checked)}
+                      className="w-5 h-5 accent-purple-500 rounded cursor-pointer"
+                    />
+                  </label>
+                </div>
+              </div>
             </div>
-            <div>
-              <label className="block text-slate-300 font-bold mb-1">Badge Tag</label>
-              <input
-                type="text"
-                value={notifBadge}
-                onChange={(e) => setNotifBadge(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl p-3 text-slate-100"
-              />
+
+            {/* Manual Cash-In Wallets */}
+            <div className="bg-slate-950/75 p-5 rounded-2xl border border-emerald-500/35 space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <Wallet className="w-5 h-5 text-emerald-400" />
+                  <div>
+                    <h3 className="font-extrabold text-white text-sm">
+                      Owner Cash-In Accounts (GCash & Maya)
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Displayed to members on the Add Funds screen for manual transfers.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="bg-slate-900/90 p-4 rounded-xl border border-blue-500/30 space-y-2.5">
+                  <div className="text-blue-400 font-black text-xs uppercase tracking-wider">GCash Details</div>
+                  <input
+                    type="text"
+                    value={cfgGcashNumber}
+                    onChange={(e) => setCfgGcashNumber(e.target.value)}
+                    placeholder="GCash Mobile Number"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-emerald-400 font-mono font-black text-sm"
+                  />
+                  <input
+                    type="text"
+                    value={cfgGcashAccountName}
+                    onChange={(e) => setCfgGcashAccountName(e.target.value)}
+                    placeholder="GCash Account Name"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-slate-200 font-bold"
+                  />
+                </div>
+
+                <div className="bg-slate-900/90 p-4 rounded-xl border border-emerald-500/30 space-y-2.5">
+                  <div className="text-emerald-400 font-black text-xs uppercase tracking-wider">Maya Details</div>
+                  <input
+                    type="text"
+                    value={cfgMayaNumber}
+                    onChange={(e) => setCfgMayaNumber(e.target.value)}
+                    placeholder="Maya Mobile Number"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-emerald-400 font-mono font-black text-sm"
+                  />
+                  <input
+                    type="text"
+                    value={cfgMayaAccountName}
+                    onChange={(e) => setCfgMayaAccountName(e.target.value)}
+                    placeholder="Maya Account Name"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-slate-200 font-bold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-400 font-bold mb-1">Manual Payment Instructions</label>
+                <textarea
+                  rows={2}
+                  value={cfgManualInstructions}
+                  onChange={(e) => setCfgManualInstructions(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-slate-200"
+                />
+              </div>
             </div>
+
             <button
               type="submit"
-              className="w-full py-3 bg-pink-500 hover:bg-pink-400 text-white font-extrabold rounded-xl transition cursor-pointer"
+              disabled={isSavingConfig}
+              className="w-full py-3.5 bg-gradient-to-r from-pink-500 to-purple-600 hover:brightness-110 text-white font-black text-sm rounded-2xl shadow-lg transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
             >
-              Broadcast Push Alert
+              <CheckCircle2 className="w-5 h-5" />
+              <span>{isSavingConfig ? 'Saving Settings...' : 'Save & Publish Platform Settings'}</span>
             </button>
           </form>
         </div>
       )}
+
+      {/* ==========================================
+          TAB 7: DISCOUNTS (GLOBAL + PER-ADMIN)
+         ========================================== */}
+      {activeAdminTab === 'admin_discount' && (
+        <div className="bg-slate-900/90 border border-amber-500/30 rounded-3xl p-5 sm:p-6 space-y-5 shadow-2xl">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+            <div>
+              <h3 className="font-black text-amber-300 text-base uppercase tracking-wider flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-amber-400" />
+                <span>Admin Wholesale Discount Control</span>
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {isSuperAdmin
+                  ? 'Set the global admin default discount or assign per-admin wholesale rates.'
+                  : 'Staff Admins receive wholesale pricing automatically when placing orders.'}
+              </p>
+            </div>
+            <div className="bg-slate-950 px-3.5 py-2 rounded-xl border border-slate-800 text-xs font-mono tabular-nums">
+              Global Default:{' '}
+              <strong className="text-amber-400">{siteConfig?.adminDiscountRate ?? 25}% OFF</strong>
+            </div>
+          </div>
+
+          {isSuperAdmin && onSetGlobalDiscount && (
+            <div className="bg-slate-950/85 border border-amber-500/25 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+              <div>
+                <div className="font-black text-amber-200 uppercase">Apply Global Admin Rate</div>
+                <div className="text-slate-400 text-[11px]">
+                  Updates site default and applies this % discount to all active admin accounts.
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {[10, 15, 25, 35, 50].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setGlobalDiscountInput(preset)}
+                    className={`px-2.5 py-1.5 rounded-xl font-mono font-bold border cursor-pointer tabular-nums ${
+                      globalDiscountInput === preset
+                        ? 'bg-amber-500 text-slate-950 border-amber-400'
+                        : 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white'
+                    }`}
+                  >
+                    {preset}%
+                  </button>
+                ))}
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={globalDiscountInput}
+                  onChange={(e) => setGlobalDiscountInput(Number(e.target.value) || 0)}
+                  className="w-20 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 font-mono text-amber-300 font-bold tabular-nums"
+                />
+                <button
+                  type="button"
+                  disabled={isSavingGlobalDiscount}
+                  onClick={async () => {
+                    setIsSavingGlobalDiscount(true);
+                    soundManager.playPop();
+                    await onSetGlobalDiscount(globalDiscountInput);
+                    setIsSavingGlobalDiscount(false);
+                  }}
+                  className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingGlobalDiscount ? 'Applying...' : 'Apply to All Admins'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!isSuperAdmin && (
+            <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 flex items-center gap-3 text-xs">
+              <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+              <span className="text-slate-300">
+                View-only mode for Staff Admins. Modification is restricted to Super Admin.
+              </span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {users
+              .filter((u) => u.role === 'admin' || ['admin', 'anon', 'owner'].includes(u.username.toLowerCase()))
+              .map((adm) => {
+                const currentDiscount =
+                  adm.customDiscount !== undefined ? adm.customDiscount : siteConfig?.adminDiscountRate || 25;
+                const selectedVal =
+                  adminDiscountInputs[adm.id] !== undefined ? adminDiscountInputs[adm.id] : currentDiscount;
+                const discountedRate = 100 * (1 - (isSuperAdmin ? selectedVal : currentDiscount) / 100);
+
+                return (
+                  <div key={adm.id} className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onPreviewUser?.({
+                              username: adm.username,
+                              avatarChibi: adm.avatarChibi || 'mecha',
+                              role: adm.role,
+                            })
+                          }
+                          title={`Preview @${adm.username}`}
+                          className="rounded-full hover:scale-105 transition cursor-pointer shrink-0"
+                        >
+                          <ChibiAvatar type={adm.avatarChibi || 'mecha'} size="sm" />
+                        </button>
+                        <div>
+                          <div className="font-extrabold text-white text-sm">@{adm.username}</div>
+                          <span className="text-[10px] text-slate-500 font-mono">{adm.id}</span>
+                        </div>
+                      </div>
+                      <span className="text-xs font-black text-amber-400 font-mono tabular-nums">
+                        {currentDiscount}% OFF
+                      </span>
+                    </div>
+
+                    {isSuperAdmin ? (
+                      <>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[0, 10, 15, 25, 35, 50].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => {
+                                soundManager.playPop();
+                                setAdminDiscountInputs((prev) => ({ ...prev, [adm.id]: preset }));
+                              }}
+                              className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold border cursor-pointer tabular-nums ${
+                                selectedVal === preset
+                                  ? 'bg-amber-500 text-slate-950 border-amber-400'
+                                  : 'bg-slate-900 text-slate-400 border-slate-800'
+                              }`}
+                            >
+                              {preset}%
+                            </button>
+                          ))}
+                        </div>
+                        <div className="bg-slate-900 p-3 rounded-xl border border-slate-800 space-y-2 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="text-slate-400">Custom Rate</span>
+                            <span className="font-black text-amber-300 font-mono tabular-nums">{selectedVal}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="0"
+                            max="100"
+                            value={selectedVal}
+                            onChange={(e) =>
+                              setAdminDiscountInputs((prev) => ({
+                                ...prev,
+                                [adm.id]: Number(e.target.value),
+                              }))
+                            }
+                            className="w-full accent-amber-400 cursor-pointer"
+                          />
+                          <div className="flex items-center justify-between text-[11px] font-mono border-t border-slate-800 pt-1.5 tabular-nums">
+                            <span className="text-slate-400">₱100/k rate</span>
+                            <span className="text-emerald-400 font-black">₱{discountedRate.toFixed(2)}/k</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (onUpdateUserDiscount) {
+                              soundManager.playPop();
+                              const ok = await onUpdateUserDiscount(adm.id, selectedVal);
+                              if (ok) soundManager.playSuccessChime();
+                            }
+                          }}
+                          className="w-full py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl cursor-pointer flex items-center justify-center gap-1.5"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Save {selectedVal}% for @{adm.username}</span>
+                        </button>
+                      </>
+                    ) : (
+                      <div className="bg-slate-900 p-3 rounded-xl border border-slate-800 text-xs flex items-center justify-between font-mono tabular-nums">
+                        <span className="text-slate-400">₱100/k wholesale:</span>
+                        <span className="text-emerald-400 font-black">₱{discountedRate.toFixed(2)}/k</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      )}
+
+      {/* ==========================================
+          TAB 8: ANALYTICS & REPORTS
+         ========================================== */}
+      {activeAdminTab === 'analytics' && (
+        !analytics ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {[1, 2, 3, 4].map((n) => (
+              <div key={n} className="bg-slate-900/80 border border-slate-800 rounded-3xl p-5 animate-pulse space-y-2">
+                <div className="h-3 w-24 bg-slate-800 rounded" />
+                <div className="h-7 w-32 bg-slate-800 rounded" />
+              </div>
+            ))}
+          </div>
+        ) : (() => {
+          const maxDaily = Math.max(1, ...analytics.dailyRevenue.map((d) => d.amount || 0));
+          const sortedPlatforms = Object.entries(analytics.platformSales || {}).sort(
+            (a, b) => Number(b[1] || 0) - Number(a[1] || 0)
+          );
+          const maxPlatform = Math.max(1, ...sortedPlatforms.map((p) => Number(p[1] || 0)));
+
+          return (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 tabular-nums">
+                <div className="bg-slate-900/90 border border-slate-800 p-5 rounded-3xl space-y-1">
+                  <div className="text-xs text-slate-400 font-bold uppercase">Order Revenue</div>
+                  <div className="text-2xl font-black text-emerald-400 font-mono">
+                    ₱{(analytics.totalRevenue || 0).toFixed(2)}
+                  </div>
+                </div>
+                <div className="bg-slate-900/90 border border-slate-800 p-5 rounded-3xl space-y-1">
+                  <div className="text-xs text-slate-400 font-bold uppercase">Total Orders</div>
+                  <div className="text-2xl font-black text-pink-400 font-mono">{analytics.totalOrders}</div>
+                </div>
+                <div className="bg-slate-900/90 border border-slate-800 p-5 rounded-3xl space-y-1">
+                  <div className="text-xs text-slate-400 font-bold uppercase">Registered Members</div>
+                  <div className="text-2xl font-black text-cyan-400 font-mono">{analytics.totalUsers}</div>
+                </div>
+                <div className="bg-slate-900/90 border border-slate-800 p-5 rounded-3xl space-y-1">
+                  <div className="text-xs text-slate-400 font-bold uppercase">Active Services</div>
+                  <div className="text-2xl font-black text-purple-400 font-mono">
+                    {analytics.activeServicesCount}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 space-y-4">
+                  <h3 className="text-sm font-black text-white uppercase tracking-wider">
+                    7-Day Sales Trend
+                  </h3>
+                  <div className="space-y-2.5 tabular-nums">
+                    {analytics.dailyRevenue.map((d) => {
+                      const pct = Math.min(100, Math.round(((d.amount || 0) / maxDaily) * 100));
+                      return (
+                        <div key={d.date} className="space-y-1 text-xs font-mono">
+                          <div className="flex items-center justify-between">
+                            <span className="text-slate-300">{d.date}</span>
+                            <span className="text-slate-400">{d.ordersCount} orders</span>
+                            <span className="text-emerald-400 font-black">₱{d.amount.toFixed(2)}</span>
+                          </div>
+                          <div className="h-1.5 w-full bg-slate-950 rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-gradient-to-r from-pink-500 to-emerald-400 rounded-full"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 space-y-4">
+                  <h3 className="text-sm font-black text-white uppercase tracking-wider">
+                    Order Status & Platform Share
+                  </h3>
+                  <div className="grid grid-cols-3 gap-2 text-xs tabular-nums">
+                    {Object.entries(analytics.statusDistribution || {}).map(([status, count]) => (
+                      <div key={status} className="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                        <div className="text-[10px] text-slate-400 font-bold truncate">{status}</div>
+                        <div className="text-base font-black text-white font-mono">{count}</div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="space-y-2 pt-2 border-t border-slate-800 tabular-nums">
+                    {sortedPlatforms.slice(0, 6).map(([plat, amt]) => {
+                      const numAmt = Number(amt || 0);
+                      const pct = Math.min(100, Math.round((numAmt / maxPlatform) * 100));
+                      return (
+                        <div key={plat} className="space-y-1 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="uppercase font-bold text-slate-300 text-[11px]">{plat}</span>
+                            <span className="font-mono text-cyan-300 font-black">₱{numAmt.toFixed(2)}</span>
+                          </div>
+                          <div className="h-1.5 w-full bg-slate-950 rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-cyan-500 rounded-full"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()
+      )}
+
+      {/* ==========================================
+          TAB 9: BROADCAST PUSH NOTIFICATIONS
+         ========================================== */}
+      {activeAdminTab === 'broadcast' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 space-y-4">
+            <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
+              <Send className="w-4 h-4 text-pink-400" />
+              <span>Send Global Push Notification</span>
+            </h3>
+            <form onSubmit={handleBroadcast} className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-300 font-bold mb-1">Notification Title</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Weekend Bonus on GCash Cash-In"
+                  value={notifTitle}
+                  onChange={(e) => setNotifTitle(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-300 font-bold mb-1">Message Content</label>
+                <textarea
+                  rows={3}
+                  placeholder="Type announcement message..."
+                  value={notifMsg}
+                  onChange={(e) => setNotifMsg(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Category</label>
+                  <select
+                    value={notifCategory}
+                    onChange={(e) => setNotifCategory(e.target.value as any)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100"
+                  >
+                    <option value="promo">Promo</option>
+                    <option value="service_update">Service Update</option>
+                    <option value="system">System Alert</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-bold mb-1">Badge Tag</label>
+                  <input
+                    type="text"
+                    value={notifBadge}
+                    onChange={(e) => setNotifBadge(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={!notifTitle.trim() || !notifMsg.trim()}
+                className="w-full py-3 bg-pink-600 hover:bg-pink-500 text-white font-extrabold rounded-xl transition cursor-pointer disabled:opacity-45"
+              >
+                Broadcast Push Alert
+              </button>
+            </form>
+          </div>
+
+          <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 space-y-3">
+            <div className="text-xs font-black text-slate-400 uppercase tracking-wider">Live Alert Preview</div>
+            <div className="bg-slate-950 border border-pink-500/30 rounded-2xl p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-black text-white text-sm">
+                  {notifTitle.trim() || 'Notification Title Preview'}
+                </span>
+                <span className="px-2 py-0.5 rounded-lg bg-pink-500/20 border border-pink-500/35 text-pink-300 text-[10px] font-black uppercase">
+                  {notifBadge.trim() || 'PROMO'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                {notifMsg.trim() || 'Your broadcast message body will appear here for all logged-in members.'}
+              </p>
+              <div className="text-[10px] text-slate-500 font-mono uppercase">Category: {notifCategory}</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==========================================
+          TAB 10: AUDIT LOGS
+         ========================================== */}
+      {activeAdminTab === 'logs' && (() => {
+        const filteredLogs = logs.filter((l) => {
+          if (logTagFilter !== 'all' && (l.tag || 'SYSTEM') !== logTagFilter) return false;
+          if (!logSearch.trim()) return true;
+          const q = logSearch.toLowerCase();
+          return (
+            l.adminUsername.toLowerCase().includes(q) ||
+            l.action.toLowerCase().includes(q) ||
+            l.details.toLowerCase().includes(q) ||
+            (l.targetUser || '').toLowerCase().includes(q)
+          );
+        });
+
+        return (
+          <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+              <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
+                <Lock className="w-4 h-4 text-amber-400" />
+                <span>Admin Activity Audit Logs ({filteredLogs.length})</span>
+              </h3>
+              <div className="flex items-center gap-2 flex-wrap">
+                <select
+                  value={logTagFilter}
+                  onChange={(e) => setLogTagFilter(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 cursor-pointer"
+                >
+                  <option value="all">All Tags</option>
+                  <option value="WALLET_MOD">WALLET_MOD</option>
+                  <option value="SYSTEM">SYSTEM</option>
+                  <option value="PROMOTE">PROMOTE</option>
+                  <option value="DEMOTE">DEMOTE</option>
+                  <option value="DISCOUNT_CHANGE">DISCOUNT_CHANGE</option>
+                  <option value="DELETE_USER">DELETE_USER</option>
+                </select>
+                <div className="relative w-56">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Filter logs..."
+                    value={logSearch}
+                    onChange={(e) => setLogSearch(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 pl-8 pr-3 text-xs text-slate-100"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {filteredLogs.length === 0 ? (
+              <div className="text-center py-8 text-slate-500 text-xs">
+                No audit log entries match your filter.
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-[30rem] overflow-y-auto pr-1 font-mono text-xs tabular-nums">
+                {filteredLogs.map((l) => (
+                  <div
+                    key={l.id}
+                    className="bg-slate-950/80 p-3 rounded-2xl border border-slate-800 space-y-1"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-slate-400">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-amber-300">[@{l.adminUsername}]</span>
+                        <span className="text-slate-200 font-semibold">{l.action}</span>
+                        {l.tag && (
+                          <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-slate-300">
+                            {l.tag}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px]">{new Date(l.timestamp).toLocaleString()}</span>
+                    </div>
+                    <div className="text-slate-300 font-sans text-xs">{l.details}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 };

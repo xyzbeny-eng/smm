@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Sparkles,
   Wallet,
@@ -9,7 +10,6 @@ import {
   ChevronDown,
   Menu,
   X,
-  Palette,
   Lock,
   Crown,
   Upload,
@@ -34,7 +34,6 @@ interface HeaderProps {
   onOpenAvatarEditor?: () => void;
   onPreviewUser?: (target: { username: string; avatarChibi?: string; role?: string }) => void;
   siteConfig?: SiteConfig | null;
-  onOpenThemeStudio?: () => void;
   themeConfig?: ThemeConfig;
 }
 
@@ -52,7 +51,6 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAvatarEditor,
   onPreviewUser,
   siteConfig,
-  onOpenThemeStudio,
   themeConfig,
 }) => {
   const [showAvatarMenu, setShowAvatarMenu] = useState(false);
@@ -120,18 +118,21 @@ export const Header: React.FC<HeaderProps> = ({
   }, [displayAnnouncement, dismissNotice]);
 
   return (
-    <header
-      className={`sticky top-0 z-40 backdrop-blur-xl border-b transition-colors ${
-        isLight
-          ? 'bg-white/90 border-pink-200 shadow-sm'
-          : 'bg-[#080510]/90 border-purple-500/25 shadow-lg shadow-purple-950/30'
-      }`}
-    >
+    <header className="sticky top-0 z-40 transition-colors">
+      {/* Separate backdrop layer so child popovers keep independent backdrop-filter */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 -z-10 border-b ${
+          isLight
+            ? 'glass-bar-light border-pink-200/80'
+            : 'glass-bar border-white/15'
+        }`}
+      />
       {/* Top Announcement Strip (Tap or auto-hides quickly) */}
       {!noticeDismissed && (
         <div
           onClick={dismissNotice}
-          className="bg-gradient-to-r from-[#240b4c] via-[#4c1d95] to-[#2e1065] text-purple-100 text-[11px] py-1.5 px-4 border-b border-purple-400/20 cursor-pointer"
+          className="relative bg-gradient-to-r from-[#240b4c] via-[#4c1d95] to-[#2e1065] text-purple-100 text-[11px] py-1.5 px-4 border-b border-purple-400/20 cursor-pointer"
         >
           <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
             <p className="truncate font-medium">
@@ -160,20 +161,20 @@ export const Header: React.FC<HeaderProps> = ({
       )}
 
       {/* Main Single-Row 3-Zone Bar */}
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between gap-4 sm:gap-8 h-16">
-          {/* Zone 1: Brand Title */}
+      <div className="relative max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between gap-2 sm:gap-4 h-14 sm:h-16">
+          {/* Zone 1: Brand Title (truncates cleanly on narrow mobile so right controls + menu button never overflow) */}
           <button
             type="button"
             onClick={() => {
               soundManager.playPop();
               setActiveTab('new-order');
             }}
-            className="flex items-center gap-2.5 cursor-pointer group whitespace-nowrap shrink-0 focus:outline-none"
+            className="flex items-center gap-1.5 sm:gap-2.5 cursor-pointer group min-w-0 flex-1 lg:flex-initial focus:outline-none text-left"
           >
-            <Crown className="w-5 h-5 text-purple-400 shrink-0 transition-transform group-hover:-translate-y-0.5" />
+            <Crown className="w-4 h-4 sm:w-5 sm:h-5 text-purple-400 shrink-0 transition-transform group-hover:-translate-y-0.5" />
             <span
-              className={`font-display font-bold text-lg sm:text-xl tracking-wide bg-gradient-to-r ${
+              className={`font-display font-bold text-base sm:text-xl tracking-wide truncate bg-gradient-to-r ${
                 isLight
                   ? 'from-purple-700 via-fuchsia-600 to-indigo-700'
                   : 'from-white via-purple-200 to-violet-400'
@@ -214,8 +215,8 @@ export const Header: React.FC<HeaderProps> = ({
             })}
           </nav>
 
-          {/* Zone 3: Wallet / Primary Account Action */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Wallet / Primary Account Action + Mobile Side Menu Button */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -223,7 +224,11 @@ export const Header: React.FC<HeaderProps> = ({
                 handleToggleNotif();
               }}
               aria-label="Notifications"
-              className="relative p-2 rounded-xl bg-slate-900/75 hover:bg-slate-800 text-slate-300 hover:text-purple-300 transition border border-purple-500/25 cursor-pointer"
+              className={`relative p-1.5 sm:p-2 rounded-xl transition border cursor-pointer shrink-0 ${
+                isLight
+                  ? 'glass-tile-light border-pink-200/80 text-slate-700 hover:border-purple-400'
+                  : 'glass-tile border-white/15 text-slate-200 hover:text-purple-200 hover:border-cyan-400/50'
+              }`}
             >
               <Bell className="w-4 h-4" />
               {unreadCount > 0 && (
@@ -234,42 +239,93 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
 
             {user ? (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
                     soundManager.playPop();
                     setActiveTab('add-funds');
                   }}
-                  className="flex items-center gap-1.5 bg-purple-500/15 border border-purple-400/35 hover:border-purple-300 px-3 py-1.5 rounded-xl transition whitespace-nowrap shrink-0 cursor-pointer"
+                  className="flex items-center gap-1 sm:gap-1.5 bg-purple-500/20 backdrop-blur-md border border-purple-300/35 hover:border-cyan-300/60 px-2 sm:px-3 py-1.5 rounded-xl transition whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Wallet className="w-3.5 h-3.5 text-purple-300 shrink-0" />
-                  <span className="text-xs font-extrabold text-purple-100 font-mono tabular-nums">
+                  <span className={`text-[11px] sm:text-xs font-extrabold font-mono tabular-nums ${isLight ? 'text-purple-900' : 'text-purple-100'}`}>
                     ₱{user.balance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </button>
 
-                <div className="relative">
+                <div className="relative shrink-0">
                   <button
                     type="button"
-                    onClick={() => setShowAvatarMenu(!showAvatarMenu)}
-                    className="flex items-center gap-1.5 bg-slate-900/80 hover:bg-slate-800 p-1.5 rounded-xl border border-purple-500/25 transition whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setShowAvatarMenu((prev) => !prev);
+                    }}
+                    aria-label="Open profile menu"
+                    className={`flex items-center gap-1 sm:gap-1.5 p-1 sm:p-1.5 rounded-xl border transition whitespace-nowrap shrink-0 cursor-pointer ${
+                      isLight
+                        ? 'glass-tile-light border-pink-200/80 hover:border-purple-400'
+                        : 'glass-tile border-white/15 hover:border-cyan-400/50'
+                    }`}
                   >
                     <ChibiAvatar type={user.avatarChibi || 'neko'} size="sm" />
-                    <span className="hidden sm:inline text-xs font-bold text-slate-100 max-w-[110px] truncate">
+                    <span className={`hidden sm:inline text-xs font-bold max-w-[110px] truncate ${isLight ? 'text-slate-900' : 'text-slate-100'}`}>
                       {user.username}
                     </span>
                     <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                   </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  soundManager.playPop();
+                  onOpenAuth();
+                }}
+                className="bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold text-xs px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl shadow-lg shadow-purple-600/25 transition flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <UserCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span>Sign In</span>
+              </button>
+            )}
 
-                  {showAvatarMenu && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-40"
-                        onClick={() => setShowAvatarMenu(false)}
-                      />
-                      <div className="absolute right-0 mt-2 w-[min(92vw,320px)] bg-[#0e081a] border border-purple-500/35 rounded-2xl shadow-2xl p-3.5 z-50 space-y-3">
-                        <div className="bg-slate-950/80 p-3 rounded-xl border border-purple-500/20 space-y-2">
+            <button
+              type="button"
+              onClick={() => {
+                soundManager.playPop();
+                setShowAvatarMenu(false);
+                setMobileMenuOpen((prev) => !prev);
+              }}
+              aria-label="Toggle Menu"
+              className={`lg:hidden p-2 rounded-xl border cursor-pointer shrink-0 transition ${
+                isLight
+                  ? 'glass-tile-light border-pink-300/80 text-slate-800 hover:border-purple-400'
+                  : 'glass-tile border-purple-400/45 text-white hover:border-cyan-400/75 shadow-[0_0_12px_-3px_rgba(168,85,247,0.45)]'
+              }`}
+            >
+              {mobileMenuOpen ? <X className="w-4 h-4 sm:w-5 sm:h-5" /> : <Menu className="w-4 h-4 sm:w-5 sm:h-5" />}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* PORTALED TOP PROFILE POPOVER (Escapes sticky/backdrop stacking contexts) */}
+      {showAvatarMenu && user && typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[120]">
+            <div
+              className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
+              onClick={() => setShowAvatarMenu(false)}
+            />
+            <div
+              className={`fixed top-16 right-3 sm:right-6 w-[min(92vw,330px)] max-h-[calc(100dvh-5rem)] overflow-y-auto border rounded-2xl p-3.5 space-y-3 ${
+                isLight
+                  ? 'glass-popover-light border-pink-300/80 text-slate-900'
+                  : 'glass-popover border-purple-400/40 text-slate-100'
+              }`}
+            >
+              <div className={`p-3 rounded-xl border space-y-2 ${isLight ? 'bg-white/85 border-pink-200' : 'bg-white/[0.06] border-white/12'}`}>
                           <div className="flex items-center justify-between gap-2">
                             <button
                               type="button"
@@ -407,19 +463,6 @@ export const Header: React.FC<HeaderProps> = ({
                             <MessageCircle className="w-3.5 h-3.5 text-cyan-400" />
                             <span>Open ChatWorld Room</span>
                           </button>
-                        {onOpenThemeStudio && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowAvatarMenu(false);
-                              onOpenThemeStudio();
-                            }}
-                            className="w-full text-left px-2 py-1.5 text-xs font-bold text-purple-300 hover:bg-purple-500/15 rounded-lg flex items-center gap-2 transition cursor-pointer"
-                          >
-                            <Palette className="w-3.5 h-3.5 text-purple-400" />
-                            <span>Site Design & CSS Studio</span>
-                          </button>
-                        )}
                         {isSuperAdmin ? (
                           <>
                             <button
@@ -431,7 +474,7 @@ export const Header: React.FC<HeaderProps> = ({
                               className="w-full text-left px-2 py-1.5 text-xs font-bold text-purple-300 hover:bg-purple-500/15 rounded-lg flex items-center gap-2 transition cursor-pointer"
                             >
                               <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-                              <span>API Provider Settings</span>
+                              <span>API Provider Setup</span>
                             </button>
                             <button
                               type="button"
@@ -452,10 +495,10 @@ export const Header: React.FC<HeaderProps> = ({
                               setShowAvatarMenu(false);
                               setActiveTab('admin');
                             }}
-                            className="w-full text-left px-2 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-500/10 rounded-lg flex items-center gap-2 transition cursor-pointer"
+                            className="w-full text-left px-2 py-1.5 text-xs font-bold text-cyan-300 hover:bg-cyan-500/10 rounded-lg flex items-center gap-2 transition cursor-pointer"
                           >
-                            <Shield className="w-3.5 h-3.5 text-amber-400" />
-                            <span>Admin Panel (Staff View)</span>
+                            <Shield className="w-3.5 h-3.5 text-cyan-400" />
+                            <span>Admin Control Panel</span>
                           </button>
                         ) : null}
                         <div className="text-[11px] text-slate-400 px-2 py-1 flex items-center justify-between">
@@ -476,60 +519,123 @@ export const Header: React.FC<HeaderProps> = ({
                           <span>Logout Account</span>
                         </button>
                       </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  soundManager.playPop();
-                  onOpenAuth();
-                }}
-                className="bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold text-xs px-4 py-2 rounded-xl shadow-lg shadow-purple-600/25 transition flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <UserCheck className="w-4 h-4 shrink-0" />
-                <span>Sign In</span>
-              </button>
-            )}
+                    </div>
+                  </div>,
+                  document.body
+                )}
 
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              aria-label="Toggle Menu"
-              className="lg:hidden p-2 rounded-xl bg-slate-900 text-slate-300 hover:text-white border border-purple-500/25 cursor-pointer"
-            >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Mobile Nav Dropdown */}
-      {mobileMenuOpen && (
-        <div className="lg:hidden bg-[#0b0716]/95 border-b border-purple-500/25 px-4 py-3 space-y-1">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                soundManager.playPop();
-                setActiveTab(item.id);
-                setMobileMenuOpen(false);
-              }}
-              className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between transition whitespace-nowrap ${
-                activeTab === item.id
-                  ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800'
+      {/* PORTALED MOBILE RIGHT-SIDE SLIDE DRAWER */}
+      {mobileMenuOpen && typeof document !== 'undefined' &&
+        createPortal(
+          <div className="lg:hidden fixed inset-0 z-[120]">
+            <div
+              className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+              onClick={() => setMobileMenuOpen(false)}
+            />
+            <aside
+              className={`fixed top-0 right-0 bottom-0 w-[min(84vw,310px)] border-l p-4 flex flex-col justify-between gap-4 overflow-y-auto ${
+                isLight
+                  ? 'glass-popover-light border-pink-300/80 text-slate-900'
+                  : 'glass-popover border-purple-400/40 text-slate-100'
               }`}
             >
-              <span>{item.label}</span>
-            </button>
-          ))}
-        </div>
-      )}
+              <div className="space-y-4">
+                <div className={`flex items-center justify-between gap-2 pb-3 border-b ${isLight ? 'border-pink-200/80' : 'border-white/12'}`}>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Crown className="w-4 h-4 text-purple-400 shrink-0" />
+                    <span className="font-display font-bold text-base truncate">{displaySiteName}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMobileMenuOpen(false)}
+                    aria-label="Close Menu"
+                    className={`p-1.5 rounded-xl border cursor-pointer ${
+                      isLight ? 'border-pink-200 bg-white/80 text-slate-700' : 'border-white/15 bg-white/10 text-white'
+                    }`}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {user && (
+                  <div className={`p-3 rounded-2xl border flex items-center justify-between gap-2 ${isLight ? 'bg-white/80 border-pink-200' : 'bg-white/[0.06] border-white/12'}`}>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <ChibiAvatar type={user.avatarChibi || 'neko'} size="sm" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold truncate">@{user.username}</div>
+                        <div className="text-[11px] font-mono tabular-nums text-emerald-400 font-bold">
+                          ₱{(user.balance || 0).toFixed(2)}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        setShowAvatarMenu(true);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-purple-500/20 border border-purple-400/35 text-[11px] font-bold text-purple-200 shrink-0 cursor-pointer"
+                    >
+                      Profile
+                    </button>
+                  </div>
+                )}
+
+                <nav className="space-y-1.5">
+                  {navItems.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        soundManager.playPop();
+                        setActiveTab(item.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center justify-between transition whitespace-nowrap cursor-pointer ${
+                        activeTab === item.id
+                          ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md'
+                          : isLight
+                            ? 'text-slate-800 hover:bg-purple-100/75 border border-transparent'
+                            : 'text-slate-200 bg-white/[0.03] hover:bg-white/10 border border-white/8'
+                      }`}
+                    >
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </nav>
+              </div>
+
+              {user ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundManager.playPop();
+                    setMobileMenuOpen(false);
+                    onLogout();
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Logout Account</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundManager.playPop();
+                    setMobileMenuOpen(false);
+                    onOpenAuth();
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <UserCheck className="w-4 h-4" />
+                  <span>Sign In</span>
+                </button>
+              )}
+            </aside>
+          </div>,
+          document.body
+        )}
     </header>
   );
 };

@@ -12,7 +12,10 @@ export interface ChibiAvatarProps {
 export function isImageAvatar(value?: string | null): boolean {
   if (!value) return false;
   const trimmed = value.trim();
-  if (/^\/uploads\/(avatars|chat)\/[a-zA-Z0-9._-]+\.(png|jpe?g|webp|gif)$/i.test(trimmed)) {
+  if (/^\/uploads\/(avatars|chat)\/[a-zA-Z0-9._-]+\.(png|jpe?g|webp|gif)(?:\?[^\s#]+)?$/i.test(trimmed)) {
+    return true;
+  }
+  if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
     return true;
   }
   return /^https?:\/\/.+/i.test(trimmed);
@@ -43,12 +46,14 @@ export const ChibiAvatar: React.FC<ChibiAvatarProps> = ({
   }, [type]);
 
   const handleAvatarImgError = () => {
-    if (type && type.startsWith('/uploads/') && !triedFirestore) {
+    const cleanPath = (type || '').split('?')[0].trim();
+    if (cleanPath.startsWith('/uploads/') && !triedFirestore) {
       setTriedFirestore(true);
       import('../utils/firestoreMedia')
-        .then(({ loadMediaBlobUrlFromFirestore }) => loadMediaBlobUrlFromFirestore(type))
+        .then(({ loadMediaBlobUrlFromFirestore }) => loadMediaBlobUrlFromFirestore(cleanPath))
         .then((blobUrl) => {
           if (blobUrl) {
+            setImgError(false);
             setResolvedSrc(blobUrl);
           } else {
             setImgError(true);
@@ -219,6 +224,8 @@ export const ChibiAvatar: React.FC<ChibiAvatarProps> = ({
         <img
           src={resolvedSrc}
           alt="Avatar"
+          referrerPolicy="no-referrer"
+          decoding="async"
           onError={handleAvatarImgError}
           className="w-full h-full rounded-full object-cover bg-slate-950"
         />

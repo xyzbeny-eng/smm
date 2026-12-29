@@ -18,7 +18,6 @@ import {
   ChevronRight,
   UserCheck,
   Bot,
-  Palette,
   MessageCircle,
   Upload,
   Eye,
@@ -51,7 +50,6 @@ interface FloatingFooterNavProps {
     badgeBgHex: string;
     themeName: string;
   }) => void;
-  onOpenThemeStudio?: () => void;
 }
 
 export const FloatingFooterNav: React.FC<FloatingFooterNavProps> = ({
@@ -66,7 +64,6 @@ export const FloatingFooterNav: React.FC<FloatingFooterNavProps> = ({
   selectedTheme = 'amethyst',
   onSelectTheme,
   onApplyAiCustomColors,
-  onOpenThemeStudio,
 }) => {
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
@@ -133,11 +130,19 @@ export const FloatingFooterNav: React.FC<FloatingFooterNavProps> = ({
     }
   };
 
+  const isLightDock = THEMES[selectedTheme]?.isLight ?? false;
+
   return (
     <>
       {/* Floating Bottom Navigation Bar */}
       <div className="fixed bottom-2 sm:bottom-4 left-1/2 -translate-x-1/2 z-40 max-w-lg w-[96vw] sm:w-auto">
-        <nav className="bg-[#0e081a]/95 border border-purple-500/35 backdrop-blur-xl shadow-2xl shadow-purple-950/60 rounded-2xl p-1 sm:px-2.5 sm:py-1.5 flex items-center justify-around gap-0.5 sm:gap-1.5">
+        <nav
+          className={`border rounded-2xl p-1 sm:px-2.5 sm:py-1.5 flex items-center justify-around gap-0.5 sm:gap-1.5 ${
+            isLightDock
+              ? 'glass-bar-light border-pink-200/80'
+              : 'glass-bar border-white/15'
+          }`}
+        >
           {/* 1. HOME */}
           <button
             onClick={() => handleNavClick('new-order')}
@@ -425,27 +430,27 @@ export const FloatingFooterNav: React.FC<FloatingFooterNavProps> = ({
                   </div>
                 )}
               </div>
-
-              {onOpenThemeStudio && (
-                <button
-                  onClick={() => {
-                    soundManager.playPop();
-                    setIsProfileModalOpen(false);
-                    onOpenThemeStudio();
-                  }}
-                  className="w-full py-2.5 px-3.5 rounded-2xl bg-gradient-to-r from-pink-500/20 to-purple-600/20 hover:from-pink-500/30 hover:to-purple-600/30 text-pink-300 font-black text-xs flex items-center justify-between border border-pink-500/30 transition shadow-sm cursor-pointer"
-                >
-                  <div className="flex items-center gap-2">
-                    <Palette className="w-4 h-4 text-pink-400" />
-                    <span>Open Live Site Design & CSS Studio</span>
-                  </div>
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              )}
             </div>
 
             {/* Action Buttons */}
             <div className="space-y-2 pt-2">
+              {(isSuperAdmin || user.role === 'admin') && (
+                <button
+                  onClick={() => {
+                    soundManager.playPop();
+                    setIsProfileModalOpen(false);
+                    setActiveTab('admin');
+                  }}
+                  className="w-full py-3 px-4 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 font-bold text-xs flex items-center justify-between border border-amber-500/35 cursor-pointer"
+                >
+                  <div className="flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-amber-400" />
+                    <span>{isSuperAdmin ? 'Super Admin Control Panel' : 'Admin Control Panel'}</span>
+                  </div>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              )}
+
               <button
                 onClick={() => {
                   soundManager.playPop();
