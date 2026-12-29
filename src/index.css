@@ -1,0 +1,310 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  code, pre, .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.font-display {
+  font-family: 'Cinzel', Georgia, serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Chamfered anime poster card shell matching attached poster aesthetic */
+.chamfer-panel {
+  clip-path: polygon(
+    18px 0%,
+    100% 0%,
+    100% calc(100% - 18px),
+    calc(100% - 18px) 100%,
+    0% 100%,
+    0% 18px
+  );
+}
+
+.chamfer-pill {
+  clip-path: polygon(
+    10px 0%,
+    100% 0%,
+    100% calc(100% - 10px),
+    calc(100% - 10px) 100%,
+    0% 100%,
+    0% 10px
+  );
+}
+
+/* Diagonal slash accent strip matching poster /// pattern */
+.slash-accent {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.slash-accent span {
+  display: inline-block;
+  width: 6px;
+  height: 15px;
+  transform: skewX(-22deg);
+  border-radius: 2px;
+}
+
+/* Compositor-only GPU animations (transform + opacity only) */
+@keyframes butterflyFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-4deg) scale(1);
+    opacity: 0.78;
+  }
+  35% {
+    transform: translate3d(10px, -14px, 0) rotate(5deg) scale(1.06);
+    opacity: 1;
+  }
+  70% {
+    transform: translate3d(-8px, -7px, 0) rotate(-7deg) scale(0.96);
+    opacity: 0.85;
+  }
+}
+
+@keyframes butterflyWingFlap {
+  0%, 100% {
+    transform: scaleX(1);
+  }
+  50% {
+    transform: scaleX(0.76);
+  }
+}
+
+@keyframes auraSweep {
+  0% {
+    transform: translate3d(-8%, 0, 0) scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translate3d(8%, -4%, 0) scale(1.05);
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate3d(-8%, 0, 0) scale(1);
+    opacity: 0.45;
+  }
+}
+
+@keyframes pulseSlow {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.025);
+  }
+}
+
+@keyframes spinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes animeSparkFloat {
+  0% {
+    transform: translate3d(0, 12px, 0) scale(0.85) rotate(0deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.85;
+  }
+  80% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translate3d(18px, -72px, 0) scale(1.15) rotate(35deg);
+    opacity: 0;
+  }
+}
+
+@keyframes animeSheenSweep {
+  0% {
+    transform: translate3d(-120%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+  35% {
+    opacity: 0.38;
+  }
+  65% {
+    opacity: 0.32;
+  }
+  100% {
+    transform: translate3d(220%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+@keyframes neonBorderPulse {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.butterfly-float {
+  animation: butterflyFloat 7.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.butterfly-wing {
+  transform-origin: center;
+  animation: butterflyWingFlap 1.15s ease-in-out infinite;
+  will-change: transform;
+}
+
+.aura-sweep {
+  animation: auraSweep 14s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-pulse-slow {
+  animation: pulseSlow 6s ease-in-out infinite;
+}
+
+.animate-spin-slow {
+  animation: spinSlow 12s linear infinite;
+}
+
+.anime-spark {
+  animation: animeSparkFloat 6.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.anime-sheen {
+  animation: animeSheenSweep 5.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+/* Compositor-safe neon rim glow (static shadow + GPU opacity pulse, zero mask repaint) */
+.neon-frame-glow {
+  position: relative;
+  box-shadow:
+    0 0 24px -6px rgba(168, 85, 247, 0.55),
+    0 0 14px -4px rgba(34, 211, 238, 0.32),
+    inset 0 1px 0 0 rgba(216, 180, 254, 0.2);
+}
+
+.neon-frame-glow:not(.chamfer-panel)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  padding: 1.5px;
+  border-radius: inherit;
+  background: linear-gradient(
+    130deg,
+    rgba(192, 132, 252, 0.95) 0%,
+    rgba(34, 211, 238, 0.95) 42%,
+    rgba(232, 121, 249, 0.9) 74%,
+    rgba(168, 85, 247, 0.95) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 30;
+  animation: neonBorderPulse 3.6s ease-in-out infinite;
+  will-change: opacity;
+}
+
+/* Crisp chamfered neon edge accent without per-frame gradient rasterization */
+.chamfer-panel {
+  position: relative;
+}
+
+.chamfer-panel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  padding: 1.25px;
+  border-radius: inherit;
+  clip-path: inherit;
+  background: linear-gradient(
+    135deg,
+    rgba(168, 85, 247, 0.72) 0%,
+    rgba(34, 211, 238, 0.72) 50%,
+    rgba(217, 70, 239, 0.68) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 20;
+  opacity: 0.72;
+  transition: opacity 0.2s ease;
+}
+
+.chamfer-panel:hover::after {
+  opacity: 1;
+}
+
+.neon-cta-glow {
+  box-shadow:
+    0 10px 26px -6px rgba(147, 51, 234, 0.72),
+    0 0 18px -4px rgba(34, 211, 238, 0.45);
+  transition: filter 0.18s ease, transform 0.18s ease;
+}
+
+.neon-cta-glow:hover {
+  filter: brightness(1.08);
+}
+
+@keyframes veloraMarquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: veloraMarquee 28s linear infinite;
+  will-change: transform;
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .butterfly-float,
+  .butterfly-wing,
+  .aura-sweep,
+  .animate-pulse-slow,
+  .animate-spin-slow,
+  .anime-spark,
+  .anime-sheen,
+  .animate-marquee,
+  .neon-frame-glow,
+  .neon-frame-glow::before,
+  .chamfer-panel::after,
+  .neon-cta-glow {
+    animation: none !important;
+  }
+}

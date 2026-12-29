@@ -1,0 +1,6 @@
+{
+  "name": "ChibiBoost SMM - Anime Social Media Panel",
+  "description": "Anime-themed SMM Panel featuring bulk orders, automated payment gateways, order tracking, API provider sync, activity logging, real-time analytics, and chibi animations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

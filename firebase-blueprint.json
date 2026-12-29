@@ -1,0 +1,83 @@
+{
+  "collections": {
+    "users": {
+      "id": { "type": "string" },
+      "username": { "type": "string" },
+      "balance": { "type": "number" },
+      "apiKey": { "type": "string" },
+      "role": { "type": "string" },
+      "createdAt": { "type": "string" },
+      "customDiscount": { "type": "number" },
+      "avatarChibi": { "type": "string" },
+      "isBlocked": { "type": "boolean" },
+      "totalSpent": { "type": "number" },
+      "totalOrders": { "type": "number" }
+    },
+    "services": {
+      "id": { "type": "number" },
+      "name": { "type": "string" },
+      "category": { "type": "string" },
+      "platform": { "type": "string" },
+      "ratePer1000": { "type": "number" },
+      "min": { "type": "number" },
+      "max": { "type": "number" },
+      "description": { "type": "string" },
+      "averageTime": { "type": "string" },
+      "isActive": { "type": "boolean" },
+      "providerId": { "type": "string" },
+      "originalRate": { "type": "number" },
+      "refillAvailable": { "type": "boolean" },
+      "cancelAvailable": { "type": "boolean" }
+    },
+    "orders": {
+      "id": { "type": "string" },
+      "userId": { "type": "string" },
+      "username": { "type": "string" },
+      "serviceId": { "type": "number" },
+      "serviceName": { "type": "string" },
+      "platform": { "type": "string" },
+      "link": { "type": "string" },
+      "quantity": { "type": "number" },
+      "charge": { "type": "number" },
+      "startCount": { "type": "number" },
+      "remains": { "type": "number" },
+      "status": { "type": "string" },
+      "createdAt": { "type": "string" },
+      "updatedAt": { "type": "string" },
+      "mode": { "type": "string" },
+      "refillRequested": { "type": "boolean" }
+    },
+    "deposits": {
+      "id": { "type": "string" },
+      "userId": { "type": "string" },
+      "username": { "type": "string" },
+      "amount": { "type": "number" },
+      "bonusAmount": { "type": "number" },
+      "method": { "type": "string" },
+      "referenceNo": { "type": "string" },
+      "status": { "type": "string" },
+      "createdAt": { "type": "string" },
+      "receiptNumber": { "type": "string" }
+    },
+    "notifications": {
+      "id": { "type": "string" },
+      "title": { "type": "string" },
+      "message": { "type": "string" },
+      "category": { "type": "string" },
+      "createdAt": { "type": "string" },
+      "targetUser": { "type": "string" },
+      "badgeText": { "type": "string" }
+    },
+    "tickets": {
+      "id": { "type": "string" },
+      "userId": { "type": "string" },
+      "username": { "type": "string" },
+      "subject": { "type": "string" },
+      "category": { "type": "string" },
+      "orderId": { "type": "string" },
+      "status": { "type": "string" },
+      "createdAt": { "type": "string" },
+      "replies": { "type": "array" }
+    }
+  }
+}
